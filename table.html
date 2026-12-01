@@ -143,19 +143,19 @@ const LIVE={client:Math.random().toString(36).slice(2,9),rev:0,last:'',timer:nul
 function livePush(now){clearTimeout(LIVE.timer);LIVE.timer=setTimeout(async()=>{
   if(typeof toPenplot!=='function')return;
   const d=toPenplot(),j=JSON.stringify(d);if(j===LIVE.last)return;
-  try{const r=await post('/api/live/push',{doc:d,client:LIVE.client,base_rev:LIVE.rev,name:$('docname').value,sel:selIds()});
+  try{const r=await post('/api/live/push',{mode:'table',doc:d,client:LIVE.client,base_rev:LIVE.rev,name:$('docname').value,sel:selIds()});
     if(r.ok){LIVE.rev=r.rev;LIVE.last=j}else if(r.stale)livePull()}catch(e){}},now?0:350)}
 async function livePull(){
   if(drag||!$('edit').hidden){LIVE.want=true;return}          // 正在拖动/编辑：稍后再应用
   if(LIVE.pulling)return;LIVE.pulling=true;LIVE.want=false;
-  try{const r=await (await fetch('/api/live')).json();if(!r.ok||r.by!=='ai'||r.rev<=LIVE.rev||!r.doc)return;
+  try{const r=await (await fetch('/api/live?mode=table')).json();if(!r.ok||r.by!=='ai'||r.rev<=LIVE.rev||!r.doc)return;
     snap();doc={template:r.doc.template||'',elements:r.doc.elements||[]};if(r.doc.origin)doc.origin=r.doc.origin;
     if(r.doc.style&&r.doc.style.deform)DF.set(r.doc.style.deform);
     pv=null;LIVE.rev=r.rev;afterLoad();LIVE.last=JSON.stringify(toPenplot());
     const ids=(r.touched||[]).filter(id=>doc.elements.some(e=>e.id===id));if(ids.length)setSel(ids);
     $('gmsg').innerHTML=`<b style="color:#7c3aed">🤖 AI 更新了画布</b>${r.note?'：'+esc(r.note):''}（⌘Z 可撤销）`;
   }catch(e){}finally{LIVE.pulling=false}}
-let _selT=null;function liveSel(){clearTimeout(_selT);_selT=setTimeout(()=>post('/api/live/sel',{sel:selIds()}).catch(()=>{}),300)}
+let _selT=null;function liveSel(){clearTimeout(_selT);_selT=setTimeout(()=>post('/api/live/sel',{mode:'table',sel:selIds()}).catch(()=>{}),300)}
 
 // ------------------------------------------------------------ 元素
 const DEF={
@@ -566,10 +566,10 @@ async function startWrite(){
   if(!confirm('纸已放好、笔尖已对准定位点并“锁定并设为原点”？开始书写。'))return;
   const r=await post('/api/write',{page:0});if(!r.ok)alert(r.error);
 }
-setInterval(async()=>{try{const s=await (await fetch('/api/state')).json(),j=s.job;
+setInterval(async()=>{try{const s=await (await fetch('/api/state'+(document.visibilityState==='visible'?'?live=table':''))).json(),j=s.job;
   $('bar').style.width=(j.n?100*j.i/j.n:0)+'%';
   $('jobmsg').textContent=(s.connected?'已连接':'未连接')+(j.file?' · '+NAV.jobText(j):'');
-  const L=s.live||{};
+  const L=(s.live||{}).table||{};
   if(L.by==='ai'&&L.rev>LIVE.rev||LIVE.want)livePull();
   else if(L.rev<LIVE.rev){LIVE.rev=0;LIVE.last='';livePush(true)}      // 服务重启过：重新上报画布
 }catch(e){}},800);

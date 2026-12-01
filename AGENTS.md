@@ -53,7 +53,33 @@ cp xxx.penplot.json layouts/xxx.json
 .venv/bin/python penplot.py send xxx.penplot.json --page 1   # 会再次提示确认
 ```
 
-### 2.1 实时热编辑（用户正开着表格模式页面时优先用）
+### 2.1 实时热编辑（用户正开着笔记 / 表格页面时优先用）
+
+用户在浏览器打开了笔记模式 `/note` 或表格模式 `/table` 时，你可以**直接改他眼前的内容**。`live` 命令默认作用于最近在前台的页面，`--mode note|table` 可指定。
+
+#### 笔记模式
+
+`live get` 会打印全文、排版参数和**用户当前选中的文字及其位置**。改完后页面会选中被改的文字、自动刷新预览，并显示"撤销 AI 修改"按钮。
+
+```bash
+.venv/bin/python penplot.py live get --mode note
+.venv/bin/python penplot.py live patch - --note "改写第二段" <<'JSON'
+[{"op": "replace", "find": "迭代法收敛", "text": "迭代法一定收敛吗？"},
+ {"op": "append", "text": "补充：$\\rho(B)<1$ 时收敛"},
+ {"op": "set", "style": {"size": 8, "char_space": 0.5}}]
+JSON
+```
+
+| op | 字段 | 说明 |
+|---|---|---|
+| `set_text` | `text` | 替换全文 |
+| `replace` | `find, text, count` | 查找替换；`count` 默认 1，0 = 全部 |
+| `replace_range` | `start, end, text` | 按字符位置替换，常配合 `live get` 给出的选中范围，改"用户选中的这段" |
+| `insert` | `at, text` | 在第 `at` 个字符处插入 |
+| `append` | `text, sep` | 追加到末尾；默认另起一行 |
+| `set` | `style / note / template / origin / write` | 改排版参数，例如 `{"style": {"size": 8}}`、`{"note": {"indent": 2}}` |
+
+#### 表格模式
 
 用户在浏览器打开了 `http://127.0.0.1:8765/table` 时，你可以**直接改他眼前的画布**：改动 1 秒内出现在页面上，被改的元素会被选中高亮，页面显示"🤖 AI 更新了画布"，用户可以 ⌘Z 撤销。适合"把我选中的这段字调大""在右上角加个批注""把表格往下挪 10mm"这类对话式修改。
 
@@ -238,8 +264,8 @@ strokes, w, h, ascent = mathhand.latex_strokes(r"\frac{L}{2}", 5.8, F)
 | POST | `/api/doc_write` `{doc, page}` | 编译并开始书写。⚠️ 机器会动，见安全规则 |
 | POST | `/api/pause` `/api/resume` `/api/abort` `/api/stop` | 暂停 / 继续 / 终止（回原点）/ 急停 |
 | POST | `/api/resume_job` | 断点续写 |
-| GET | `/api/live` | 实时画布：`{rev, doc, sel(用户选中的 id), name, by}` |
-| POST | `/api/live/edit` `{ops \| doc, note, base_rev}` | 热编辑浏览器里的表格画布（见 2.1） |
+| GET | `/api/live?mode=note\|table` | 实时内容：`{mode, rev, doc, sel, by}`；笔记的 `sel` 是 `{start, end, text}`，表格的是元素 id 列表 |
+| POST | `/api/live/edit` `{mode, ops \| doc, note, base_rev}` | 热编辑浏览器里的笔记 / 表格（见 2.1） |
 
 ---
 

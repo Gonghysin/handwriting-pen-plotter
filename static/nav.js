@@ -49,7 +49,7 @@
     async abort() { if (confirm('终止书写：停止、清空进度、抬笔并回到原点？')) { await this.post('/api/abort'); } },
     async poll() {
       try {
-        const s = await (await fetch('/api/state')).json(); this.state = s;
+        const s = await (await fetch('/api/state' + (window.LIVE_MODE && document.visibilityState === 'visible' ? '?live=' + window.LIVE_MODE : ''))).json(); this.state = s;
         $('nv_dot').classList.toggle('on', s.connected);
         $('nv_conn').textContent = s.connected ? (s.status || '已连接') : '未连接';
         const p = s.pos || [];

@@ -14,8 +14,8 @@
   penplot.py lineart   图片.png -o doc.penplot.json   图片 -> 描线稿，生成表格模式文件
   penplot.py send      doc.penplot.json [--page N]   交给正在运行的控制台书写（需人工已对点）
 
-实时画布（AI 热编辑浏览器里正打开的表格模式画布，改动 1 秒内显示，用户可 ⌘Z 撤销）：
-  penplot.py live get   [-o 当前.json]               查看画布：元素清单（id/类型/位置/内容）、用户当前选中的元素
+实时热编辑（浏览器里正打开的笔记 / 表格页面，改动 1 秒内显示，用户可撤销；--mode note|table 指定页面）：
+  penplot.py live get   [-o 当前.json]               查看：笔记的全文和参数 / 表格的元素清单，以及用户当前选中的内容
   penplot.py live patch ops.json|-  [--note 说明]    增量修改（推荐），ops 见 AGENTS.md
   penplot.py live set   doc.penplot.json [--note]    整个替换画布
   penplot.py live preview -o a.png                   把当前画布渲染成成品预览图
@@ -253,6 +253,7 @@ def main():
     p.add_argument("--server", default="http://127.0.0.1:8765"); p.add_argument("-y", "--yes", action="store_true")
     p = sub.add_parser("live"); p.add_argument("action", choices=["get", "patch", "set", "preview"])
     p.add_argument("file", nargs="?"); p.add_argument("-o", "--out"); p.add_argument("--note", default="")
+    p.add_argument("--mode", choices=["note", "table"], help="指定页面；默认用最近在前台的页面")
     p.add_argument("--server", default="http://127.0.0.1:8765")
     a = ap.parse_args()
 
@@ -343,25 +344,47 @@ def _el_brief(e):
 
 
 def live_cmd(a):
+    q = f"?mode={a.mode}" if a.mode else ""
     if a.action in ("get", "preview"):
-        r = _http(a.server, "/api/live")
-        if not r.get("doc"):
-            sys.exit("表格模式页面没有打开（浏览器打开 http://127.0.0.1:8765/table 后再试）")
-        d = r["doc"]
+        r = _http(a.server, "/api/live" + q)
+        if not r.get("ok") or not r.get("doc"):
+            sys.exit(r.get("error") or "页面没有打开（浏览器打开 http://127.0.0.1:8765/note 或 /table 后再试）")
+        d, m = r["doc"], r["mode"]
         if a.action == "preview":
             if not a.out:
                 sys.exit("需要 -o 输出图片路径")
-            dd = normalize(d); res = compile_doc(dd, _font()); render_preview(res, 0, a.out, show_origin=True)
-            print(f"预览：{a.out}（rev {r['rev']}）"); return
+            dd = normalize(d); res = compile_doc(dd, _font())
+            out = Path(a.out)
+            for i in range(len(res["pages"])):
+                p = out if i == 0 else out.with_name(f"{out.stem}_p{i + 1}{out.suffix}")
+                render_preview(res, i, p, show_origin=True); print(f"预览：{p}")
+            print(f"（{m} 模式，rev {r['rev']}，共 {len(res['pages'])} 页）"); return
         if a.out:
             Path(a.out).write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
         t = load_template(d.get("template"))
-        print(f"rev {r['rev']}（最后由 {'AI' if r['by'] == 'ai' else '用户'} 修改）  文档「{r.get('name', '')}」  "
-              f"模板 {d.get('template') or 'A4 白纸'} 纸 {t['paper'][0]}×{t['paper'][1]}mm  定位点 {d.get('origin') or '默认'}")
-        print(f"用户当前选中：{', '.join(r.get('sel') or []) or '无'}")
-        print(f"元素 {len(d.get('elements', []))} 个：")
-        for e in d.get("elements", []):
-            print(("▶ " if e.get("id") in (r.get("sel") or []) else "  ") + _el_brief(e))
+        opened = "、".join(k for k, v in (r.get("open") or {}).items() if v)
+        print(f"{'笔记' if m == 'note' else '表格'}模式（{m}）rev {r['rev']}（最后由 {'AI' if r['by'] == 'ai' else '用户'} 修改）  "
+              f"模板 {d.get('template') or 'A4 白纸'} 纸 {t['paper'][0]}×{t['paper'][1]}mm  定位点 {d.get('origin') or '默认'}"
+              + (f"  [前台页面：{opened}]" if opened else ""))
+        if m == "note":
+            st, n = d.get("style", {}), d.get("note", {})
+            sel = r.get("sel") or {}
+            print(f"字号 {st.get('size')}  字间距 {st.get('char_space')}  公式比例 {st.get('math_scale')}  "
+                  f"字底离横线 {n.get('baseline_gap')}  行首留白 {n.get('line_pad')}  段首缩进 {n.get('indent')}  保留空行 {n.get('keep_blank')}")
+            if isinstance(sel, dict) and sel.get("end", 0) > sel.get("start", 0):
+                print(f"用户当前选中文字 [{sel['start']}, {sel['end']}]：{sel.get('text', '')[:200]!r}")
+            else:
+                print("用户当前没有选中文字" + (f"（光标在 {sel.get('start')}）" if isinstance(sel, dict) and sel else ""))
+            text = n.get("text", "")
+            print(f"----- 文字（{len(text)} 字符）-----")
+            print(text)
+            print("-----")
+        else:
+            sel = r.get("sel") or []
+            print(f"用户当前选中：{', '.join(sel) or '无'}")
+            print(f"元素 {len(d.get('elements', []))} 个：")
+            for e in d.get("elements", []):
+                print(("▶ " if e.get("id") in sel else "  ") + _el_brief(e))
         if a.out:
             print(f"完整 JSON：{a.out}")
         return
@@ -375,13 +398,16 @@ def live_cmd(a):
         body = {"ops": body}
     if a.note:
         body["note"] = a.note
+    if a.mode:
+        body["mode"] = a.mode
     r = _http(a.server, "/api/live/edit", body)
     if not r.get("ok"):
         sys.exit("失败：" + r.get("error", str(r)))
     for w in r.get("warnings", []):
         print("警告：", w, file=sys.stderr)
-    print(f"已更新画布 rev {r['rev']}，涉及元素：{', '.join(r['touched']) or '无'}")
-
+    t = r["touched"]
+    what = (f"文字 [{t[0]}, {t[1]}]" if t else "参数") if r["mode"] == "note" else ("元素 " + (", ".join(t) or "无"))
+    print(f"已更新{'笔记' if r['mode'] == 'note' else '表格画布'} rev {r['rev']}，涉及{what}")
 
 if __name__ == "__main__":
     main()

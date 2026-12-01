@@ -73,6 +73,7 @@
   </section>
 </div>
 </div>
+<script>window.LIVE_MODE='note'</script>
 <script src="/static/nav.js"></script>
 <script src="/static/deform.js"></script>
 <script src="/static/final.js"></script>
@@ -98,8 +99,8 @@ function syncO(){const [x,y]=origin();
   $('ohint').textContent=ORG[okey()]?'（已自定义）':'（默认）'}
 $('ox').addEventListener('change',()=>setOrigin([val('ox'),val('oy')]));
 $('oy').addEventListener('change',()=>setOrigin([val('ox'),val('oy')]));
-const DF=mountDeform($('deform'));
-function save(){try{localStorage.setItem('note_v2',JSON.stringify({txt:$('txt').value,tpl:$('tpl').value,size:$('size').value,ms:$('ms').value,gap:$('gap').value,cs:$('cs').value}))}catch(e){}}
+const DF=mountDeform($('deform'),()=>livePush());
+function save(){try{localStorage.setItem('note_v2',JSON.stringify({txt:$('txt').value,tpl:$('tpl').value,size:$('size').value,ms:$('ms').value,gap:$('gap').value,cs:$('cs').value}))}catch(e){}if(typeof livePush==='function')livePush()}
 function restore(){try{const s=JSON.parse(localStorage.getItem('note_v2')||'null');if(!s)return null;$('txt').value=s.txt||'';for(const k of ['size','ms','gap','cs'])if(s[k]!=null&&s[k]!=='')$(k).value=s[k];return s.tpl}catch(e){return null}}
 ['size','ms','gap','cs'].forEach(k=>$(k).addEventListener('input',save));
 $('txt').addEventListener('input',save);
@@ -162,7 +163,39 @@ async function finalPreview(){
 async function startWrite(){if(!pages.length)return alert('请先生成预览');
   if(stale()){const pg=$('page').value;await gen();$('page').value=pg}   // 定位点改过：按新原点重新生成
   if(!confirm('纸已放好、笔尖已对准定位点并锁定设原点？开始书写。'))return;NAV.post('/api/write',{page:+$('page').value})}
-NAV.on(s=>{const j=s.job;$('bar').style.width=(j.n?100*j.i/j.n:0)+'%';$('jobmsg').textContent=NAV.jobText(j)});
+NAV.on(s=>{const j=s.job;$('bar').style.width=(j.n?100*j.i/j.n:0)+'%';$('jobmsg').textContent=NAV.jobText(j);
+  const L=(s.live||{}).note||{};
+  if(L.by==='ai'&&L.rev>LIVE.rev||LIVE.want)livePull();
+  else if(L.rev<LIVE.rev){LIVE.rev=0;LIVE.last='';livePush(true)}});      // 服务重启过：重新上报
+
+// ------------------------------------------------------------ 实时同步：AI 热编辑笔记
+// 页面内容推到服务器（/api/live/push）；AI 用 /api/live/edit 修改文字或参数后，这里拉取并显示
+const lpost=async(u,b)=>(await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})).json();
+const LIVE={client:Math.random().toString(36).slice(2,9),rev:0,last:'',timer:null,pulling:false,want:false,typed:0,undo:null};
+function liveSelInfo(){const t=$('txt');return {start:t.selectionStart,end:t.selectionEnd,text:t.value.slice(t.selectionStart,t.selectionEnd)}}
+function livePush(now){clearTimeout(LIVE.timer);LIVE.timer=setTimeout(async()=>{
+  if(!tpls.length&&!$('tpl').options.length)return;
+  const d=toPenplot(),j=JSON.stringify(d);if(j===LIVE.last)return;
+  try{const r=await lpost('/api/live/push',{mode:'note',doc:d,client:LIVE.client,base_rev:LIVE.rev,name:'笔记',sel:liveSelInfo()});
+    if(r.ok){LIVE.rev=r.rev;LIVE.last=j}else if(r.stale)livePull()}catch(e){}},now?0:400)}
+async function livePull(){
+  if(Date.now()-LIVE.typed<1500||odrag){LIVE.want=true;return}         // 正在打字/拖定位点：稍后再应用
+  if(LIVE.pulling)return;LIVE.pulling=true;LIVE.want=false;
+  try{const r=await (await fetch('/api/live?mode=note')).json();if(!r.ok||r.by!=='ai'||r.rev<=LIVE.rev||!r.doc)return;
+    const hadPages=pages.length>0;LIVE.undo=toPenplot();
+    loadPenplot(r.doc,null);LIVE.rev=r.rev;LIVE.last=JSON.stringify(toPenplot());
+    const [a,b]=r.touched&&r.touched.length===2?r.touched:[0,0];
+    if(b>a){const t=$('txt');t.focus();t.setSelectionRange(a,b);
+      const lines=t.value.slice(0,a).split('\n').length;t.scrollTop=Math.max(0,(lines-3)*parseFloat(getComputedStyle(t).lineHeight||20))}
+    const msg=`<b style="color:#7c3aed">🤖 AI 更新了笔记</b>${r.note?'：'+String(r.note).replace(/[<>&]/g,''):''} <button onclick="liveUndo()">撤销 AI 修改</button>`;
+    $('gmsg').innerHTML=msg;
+    if(hadPages)gen().then(()=>{$('gmsg').innerHTML=msg+` <span class="hint">预览已更新（共 ${pages.length} 页）</span>`});
+  }catch(e){}finally{LIVE.pulling=false}}
+function liveUndo(){if(!LIVE.undo)return;loadPenplot(LIVE.undo,null);LIVE.undo=null;$('gmsg').textContent='已撤销 AI 的修改';livePush(true)}
+let _selT=null;function liveSel(){clearTimeout(_selT);_selT=setTimeout(()=>lpost('/api/live/sel',{mode:'note',sel:liveSelInfo()}).catch(()=>{}),300)}
+document.addEventListener('input',()=>livePush());document.addEventListener('change',()=>livePush());
+$('txt').addEventListener('input',()=>{LIVE.typed=Date.now()});
+['select','keyup','mouseup'].forEach(k=>$('txt').addEventListener(k,liveSel));
 // 统一文件格式 .penplot.json（mode=note）
 function toPenplot(){return {format:'penplot',version:1,mode:'note',template:tpl?tpl.id:null,origin:ORG[okey()]||null,
   write:{feed:val('wf'),flip_y:$('fy').checked},
@@ -182,7 +215,7 @@ function loadPenplot(d,name){
   setOrigin(d.origin||null);save()}
 async function importFile(){try{const f=await PENFILE.pick();loadPenplot(f.doc,f.name);$('gmsg').textContent='已导入 '+f.name}catch(e){}}
 function exportFile(){PENFILE.download('笔记_'+new Date().toISOString().slice(0,10),toPenplot())}
-init().then(()=>{if(new URLSearchParams(location.search).get('handoff')){const h=PENFILE.takeHandoff();if(h)loadPenplot(h.doc,h.name)}});
+init().then(()=>{if(new URLSearchParams(location.search).get('handoff')){const h=PENFILE.takeHandoff();if(h)loadPenplot(h.doc,h.name)}livePush(true)});
 </script>
 </body>
 </html>

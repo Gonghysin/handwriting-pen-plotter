@@ -58,7 +58,7 @@ mkdir -p fonts && cp /path/to/你的字体.json fonts/font.json
 - 表格模式的"保存"也存成这个格式（放在 `layouts/`），旧版文档照样能打开。
 - 命令行 `penplot.py` 不启动控制台也能校验、统计、出成品预览图、生成 G-code，和网页的编译结果完全一致。
 
-**AI 实时热编辑**：表格模式页面开着时，AI 可以用 `penplot.py live get / patch / preview` 读取和修改你眼前的画布，1 秒内显示，被改的元素会高亮，⌘Z 可撤销（见 AGENTS.md 2.1）。
+**AI 实时热编辑**：笔记模式或表格模式页面开着时，AI 可以用 `penplot.py live get / patch / preview` 读取和修改你眼前的内容（笔记的文字与参数、表格的元素），1 秒内显示并高亮被改的部分，可一键撤销；AI 能看到你当前选中的文字或元素（见 AGENTS.md 2.1）。
 
 **给 AI 用**：把仓库交给任意 coding agent，它会读 [AGENTS.md](AGENTS.md)，按你的要求生成 `.penplot.json`、出预览图迭代，再交给你导入、对点、书写。程序化排版的完整例子见 [`examples/build_cavity.py`](examples/build_cavity.py)：
 
