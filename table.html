@@ -1,0 +1,455 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写字机 · 表格模式</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+:root{--bg:#eef0f3;--card:#fff;--fg:#1d2330;--mute:#6b7280;--line:#dfe3e8;--acc:#2f5bea;--acc2:#e8eeff;--bad:#dc2626;--ink:#14205a;--sel:#2f5bea}
+@media (prefers-color-scheme: dark){:root{--bg:#121418;--card:#1c1f26;--fg:#e6e8ee;--mute:#9aa1ad;--line:#2d313b;--acc:#7b9bff;--acc2:#243056;--ink:#14205a}}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 -apple-system,"PingFang SC","Helvetica Neue",sans-serif;display:flex;flex-direction:column}
+.docbar{align-items:center}
+a{color:var(--acc);text-decoration:none}
+button,select,input,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:5px 9px}
+button{cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.stop{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:600}
+input[type=number]{width:72px}
+.sp{flex:1}
+.tools{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px;background:var(--card);border-bottom:1px solid var(--line)}
+.tools button{display:flex;align-items:center;gap:5px}
+.tools .sep{width:1px;background:var(--line);margin:0 4px}
+main{flex:1;display:flex;min-height:0}
+#stage{flex:1;overflow:auto;position:relative;padding:24px}
+#wrap{position:relative;margin:0 auto;width:max-content}
+#cv{display:block;background:#fff;box-shadow:0 2px 14px rgba(0,0,0,.18);user-select:none;touch-action:none}
+#cv .ink polyline{fill:none;stroke:var(--ink);stroke-linecap:round;stroke-linejoin:round}
+#cv .pv polyline{fill:none;stroke:#e11d48;stroke-linecap:round;stroke-linejoin:round;opacity:.85}
+#cv .box{fill:transparent;stroke:#8aa0d8;stroke-dasharray:1.2 1;opacity:.0}
+#cv g.el:hover .box{opacity:.8}
+#cv g.el.selected .box{opacity:0}
+#cv .selrect{fill:none;stroke:var(--sel);stroke-dasharray:1.5 1}
+#cv .h{fill:#fff;stroke:var(--sel)}
+#cv .rh{fill:var(--sel)}
+aside{width:300px;flex:none;overflow:auto;background:var(--card);border-left:1px solid var(--line);padding:12px}
+aside h3{font-size:13px;margin:14px 0 6px;color:var(--mute);font-weight:600}
+aside h3:first-child{margin-top:0}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:5px 0}
+.row label{color:var(--mute);min-width:44px}
+aside textarea{width:100%;min-height:90px;resize:vertical}
+.hint{color:var(--mute);font-size:12px}
+.bar{height:8px;background:var(--bg);border-radius:99px;overflow:hidden;flex:1}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+#edit{position:absolute;z-index:5;border:1.5px solid var(--sel);background:rgba(255,255,255,.95);color:#111;resize:none;padding:4px;border-radius:2px;transform-origin:center center;font-family:"Kaiti SC","STKaiti",serif;outline:none}
+.err{color:var(--bad)}
+@media (max-width:820px){main{flex-direction:column}aside{width:auto;border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div class="tools docbar">
+  <b>纸张模板</b> <select id="tpl"></select>
+  <span class="sep"></span>
+  文档 <input id="docname" value="未命名" style="width:110px">
+  <button onclick="saveDoc()">保存</button>
+  <select id="docs" onchange="openDoc(this.value)"><option value="">打开…</option></select>
+</div>
+<div class="tools">
+  <button onclick="add('text')">🅰 文本框</button>
+  <button onclick="add('latex')">∑ 公式</button>
+  <span class="sep"></span>
+  <button onclick="add('rect')">▭ 矩形</button>
+  <button onclick="add('ellipse')">◯ 椭圆</button>
+  <button onclick="add('line')">╱ 直线</button>
+  <button onclick="add('arrow')">→ 箭头</button>
+  <button onclick="document.getElementById('svgfile').click()">⤓ 导入 SVG</button>
+  <input type="file" id="svgfile" accept=".svg,image/svg+xml" hidden onchange="importSvgFile(this.files[0]);this.value=''">
+  <button onclick="document.getElementById('imgfile').click()">🖼 图片转描线稿</button>
+  <input type="file" id="imgfile" accept="image/png,image/jpeg,image/webp,image/bmp" hidden onchange="lineartStart(this.files[0]);this.value=''">
+  <button onclick="importSvgUrl('/static/sample_cavity.svg')">示例矢量图</button>
+  <button onclick="demo()">示例版面</button>
+  <span class="sep"></span>
+  <button onclick="undo()" title="⌘Z">↶ 撤销</button>
+  <button onclick="redo()" title="⇧⌘Z">↷ 重做</button>
+  <button onclick="dup()" title="⌘D">⧉ 复制</button>
+  <button onclick="del()" title="Delete">🗑 删除</button>
+  <span class="sep"></span>
+  <button onclick="zoomBy(1/1.2)">－</button><span id="zl">100%</span><button onclick="zoomBy(1.2)">＋</button>
+  <button onclick="fit()">适应</button>
+  <label style="display:flex;align-items:center;gap:4px"><input type="checkbox" id="showbg" checked onchange="draw()">背景</label>
+</div>
+<main>
+  <div id="stage"><div id="wrap"><svg id="cv"></svg><textarea id="edit" hidden></textarea></div></div>
+  <aside>
+    <div id="props"><div class="hint">选中一个元素查看属性。双击文本框或公式可直接编辑内容。</div></div>
+    <div id="laPanel" hidden>
+      <h3>图片转描线稿</h3>
+      <div class="row"><label>细节</label><input id="la_detail" type="range" min="0" max="1" step="0.05" value="0.85"></div>
+      <div class="row"><label>淡线</label><input id="la_dark" type="range" min="0" max="1" step="0.05" value="0.7"></div>
+      <div class="row"><label>色块边</label><input id="la_edges" type="range" min="0" max="1" step="0.05" value="0.6"></div>
+      <div class="hint" id="la_msg"></div>
+      <div class="row"><button onclick="lineartDone()">完成</button></div>
+    </div>
+    <h3>书写</h3>
+    <div class="row"><label>速度 F</label><input id="wf" type="number" value="8000" step="250"><label><input type="checkbox" id="fy"> Y反向</label></div>
+    <div class="row"><button class="primary" onclick="genPreview()">生成预览</button><button onclick="clearPv()">清除预览</button><button onclick="finalPreview()">成品预览</button></div>
+    <div class="row"><button class="primary" onclick="startWrite()">开始书写</button><button onclick="post('/api/pause',{})">暂停</button><button onclick="post('/api/resume',{})">继续</button><button onclick="NAV.abort()">终止</button></div>
+    <div class="row"><div class="bar"><i id="bar"></i></div></div>
+    <div class="hint" id="jobmsg"></div>
+    <div class="hint" id="gmsg"></div>
+    <h3>字体变形（所有文本框）</h3>
+    <div id="deform"></div>
+    <h3>定位</h3>
+    <div class="hint">机器原点 = 模板的定位点（红色十字）。笔记模板约定为第一条横线的最左端。写之前在控制台用“释放电机 → 对点 → 锁定并设为原点”把笔尖对到纸上的这个点。</div>
+  </aside>
+</main>
+
+<script src="/static/nav.js"></script>
+<script src="/static/deform.js"></script>
+<script src="/static/final.js"></script>
+<script>
+// ------------------------------------------------------------ 状态
+const NS='http://www.w3.org/2000/svg';
+let tpls=[], tpl=null, doc={template:'',elements:[]}, sel=null, zoom=3, hist=[], fut=[], pv=null;
+let DF=null;   // 字体变形面板（页面底部初始化）
+const cache={};            // id -> {key, strokes, meta}
+const pending={};          // id -> timer
+const $=id=>document.getElementById(id);
+const paper=()=>tpl?tpl.paper:[210,297];
+const origin=()=>tpl?tpl.origin:[0,0];
+const uid=()=>Math.random().toString(36).slice(2,9);
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
+
+// ------------------------------------------------------------ 历史
+function snap(){hist.push(JSON.stringify(doc));if(hist.length>150)hist.shift();fut=[];autosave()}
+function undo(){if(!hist.length)return;fut.push(JSON.stringify(doc));doc=JSON.parse(hist.pop());afterLoad()}
+function redo(){if(!fut.length)return;hist.push(JSON.stringify(doc));doc=JSON.parse(fut.pop());afterLoad()}
+function afterLoad(){if(sel&&!doc.elements.find(e=>e.id===sel))sel=null;$('tpl').value=doc.template||'';tpl=tpls.find(t=>t.id===doc.template)||null;draw();props();autosave()}
+function autosave(){try{localStorage.setItem('table_doc',JSON.stringify({name:$('docname').value,doc}))}catch(e){}}
+
+// ------------------------------------------------------------ 元素
+const DEF={
+  text:{w:70,h:10,size:6,lh:1.35,align:'left',text:'双击编辑文字，支持行内公式 $E=mc^2$'},
+  latex:{w:40,h:12,size:6,latex:'x^\\ast=Bx^\\ast+f'},
+  rect:{w:40,h:25},ellipse:{w:35,h:22},line:{w:40,h:4},arrow:{w:40,h:4}};
+function center(){const st=$('stage'),[W,H]=paper();
+  const cx=(st.scrollLeft+st.clientWidth/2-24)/zoom-10, cy=(st.scrollTop+st.clientHeight/2-24)/zoom-10;
+  return [Math.min(Math.max(cx,10),W-10),Math.min(Math.max(cy,10),H-10)]}
+function add(type,extra={}){
+  snap();const [cx,cy]=center();const d={...DEF[type],...extra};
+  const el={id:uid(),type,x:+(cx-d.w/2).toFixed(1),y:+(cy-d.h/2).toFixed(1),rot:0,jitter:0.6,seed:Math.floor(Math.random()*1e6),...d};
+  doc.elements.push(el);sel=el.id;draw();props();
+  if((type==='text'||type==='latex')&&!extra._noedit)setTimeout(()=>startEdit(el),60);
+}
+function del(){if(!sel)return;snap();doc.elements=doc.elements.filter(e=>e.id!==sel);sel=null;draw();props()}
+function dup(){const e=cur();if(!e)return;snap();const n={...JSON.parse(JSON.stringify(e)),id:uid(),x:e.x+5,y:e.y+5};doc.elements.push(n);sel=n.id;draw();props()}
+const cur=()=>doc.elements.find(e=>e.id===sel);
+
+// ------------------------------------------------------------ 渲染（服务端手写笔画）
+function rkey(e){const k={t:e.type,s:e.size,j:e.jitter,sd:e.seed};
+  if(e.type==='text'){k.x=e.text;k.lh=e.lh;k.a=e.align;k.w=Math.round(e.w*10);k.cs=e.char_space||0;k.df=JSON.stringify(DF.get())}
+  else if(e.type==='latex'){k.x=e.latex}
+  else{k.w=Math.round(e.w*10);k.h=Math.round(e.h*10);if(e.type==='svg')k.p=e.paths.length+':'+e.vb+':'+e.paths.reduce((a,p)=>a+p.length,0)}
+  return JSON.stringify(k)}
+function ensure(e){
+  const k=rkey(e),c=cache[e.id];
+  if(c&&c.key===k)return;
+  clearTimeout(pending[e.id]);
+  pending[e.id]=setTimeout(async()=>{
+    const req={...e};if(e.type==='text')req.deform=DF.get();
+    if(e.type==='latex')req.natural=true;   // 公式：拿自然尺寸，框跟随公式
+    const r=await post('/api/el_render',{el:req});
+    if(!r.ok){cache[e.id]={key:k,strokes:[],meta:{error:r.error}};draw();return}
+    let strokes=r.strokes;
+    if(e.type==='latex'&&r.natural){                 // 公式框 = 公式自然尺寸；笔画相对框左上角
+      const [w0,h0]=r.natural;
+      const live=doc.elements.find(z=>z.id===e.id);
+      if(live){const cx=live.x+live.w/2,cy=live.y+live.h/2;live.w=w0;live.h=h0;
+        if(!live._anchorTL){live.x=+(cx-w0/2).toFixed(2);live.y=+(cy-h0/2).toFixed(2)}delete live._anchorTL}
+    }
+    if(e.type==='text'&&r.content_h){const live=doc.elements.find(z=>z.id===e.id);
+      if(live&&live.autofit!==false)live.h=Math.max(r.content_h,live.size*1.2)}
+    cache[e.id]={key:k,strokes,meta:r};
+    draw();if(sel===e.id)props(true);
+  },e.type==='text'?180:60);
+}
+
+// ------------------------------------------------------------ 画布
+function el(tag,attrs,parent){const n=document.createElementNS(NS,tag);for(const k in attrs)n.setAttribute(k,attrs[k]);if(parent)parent.appendChild(n);return n}
+function draw(){
+  const [W,H]=paper(),svg=$('cv');
+  svg.setAttribute('viewBox',`-10 -10 ${W+20} ${H+20}`);
+  svg.setAttribute('width',(W+20)*zoom);svg.setAttribute('height',(H+20)*zoom);
+  $('zl').textContent=Math.round(zoom/3*100)+'%';
+  svg.innerHTML='';
+  el('rect',{x:-10,y:-10,width:W+20,height:H+20,fill:'#e9ebef'},svg);
+  el('rect',{x:0,y:0,width:W,height:H,fill:'#fff'},svg);
+  if(tpl&&$('showbg').checked)el('image',{href:'/templates/'+tpl.image,x:0,y:0,width:W,height:H,preserveAspectRatio:'none',opacity:.85},svg);
+  const sw=0.9/zoom*3*0.35+0.25;
+  for(const e of doc.elements){
+    ensure(e);
+    const g=el('g',{class:'el'+(e.id===sel?' selected':''),'data-id':e.id,transform:`translate(${e.x} ${e.y}) rotate(${e.rot||0} ${e.w/2} ${e.h/2})`},svg);
+    el('rect',{class:'box',x:0,y:0,width:e.w,height:e.h,'stroke-width':0.25},g);
+    el('rect',{class:'hit',x:-1,y:-1,width:e.w+2,height:e.h+2,fill:'transparent'},g);
+    const ink=el('g',{class:'ink'},g);
+    const c=cache[e.id];
+    if(c)for(const s of c.strokes)el('polyline',{points:s.map(p=>p.join(',')).join(' '),'stroke-width':0.42},ink);
+    if(c&&c.meta&&c.meta.error)el('text',{x:0,y:-1,'font-size':3,fill:'#dc2626'},g).textContent=c.meta.error;
+    if(e.type==='text'&&!e.text)el('text',{x:1,y:e.h/2+1,'font-size':3,fill:'#999'},g).textContent='（空文本框）';
+    if(e.id===sel)selection(g,e);
+  }
+  if(pv){const g=el('g',{class:'pv'},svg);for(const s of pv)el('polyline',{points:s.map(p=>p.join(',')).join(' '),'stroke-width':0.4},g)}
+  const [ox,oy]=origin(),r=5;
+  const og=el('g',{stroke:'#dc2626','stroke-width':0.45,'pointer-events':'none'},svg);
+  el('line',{x1:ox-r,y1:oy,x2:ox+r,y2:oy},og);el('line',{x1:ox,y1:oy-r,x2:ox,y2:oy+r},og);
+  el('circle',{cx:ox,cy:oy,r:1.5,fill:'none'},og);
+  const t=el('text',{x:ox+2,y:oy-2,'font-size':3,fill:'#dc2626',stroke:'none'},og);t.textContent='定位点';
+}
+function selection(g,e){
+  const hs=7/zoom;
+  el('rect',{class:'selrect',x:0,y:0,width:e.w,height:e.h,'stroke-width':1/zoom*1.2},g);
+  const rh=el('g',{},g);
+  el('line',{x1:e.w/2,y1:0,x2:e.w/2,y2:-18/zoom,stroke:'var(--sel)','stroke-width':1/zoom},rh);
+  el('circle',{class:'rh','data-h':'rot',cx:e.w/2,cy:-18/zoom,r:hs*0.75,style:'cursor:grab'},rh);
+  const H=(e.type==='line'||e.type==='arrow')?[[-1,0],[1,0]]:[[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]];
+  const cur={'-1,-1':'nwse','1,1':'nwse','1,-1':'nesw','-1,1':'nesw','0,-1':'ns','0,1':'ns','-1,0':'ew','1,0':'ew'};
+  for(const [hx,hy] of H)el('rect',{class:'h','data-h':hx+','+hy,x:(hx+1)/2*e.w-hs/2,y:(hy+1)/2*e.h-hs/2,width:hs,height:hs,'stroke-width':1/zoom,style:`cursor:${cur[hx+','+hy]}-resize`},g);
+}
+
+// ------------------------------------------------------------ 交互
+function mm(ev){const s=$('cv'),p=s.createSVGPoint();p.x=ev.clientX;p.y=ev.clientY;return p.matrixTransform(s.getScreenCTM().inverse())}
+let drag=null;
+$('cv').addEventListener('pointerdown',ev=>{
+  if(!$('edit').hidden)commitEdit();
+  const h=ev.target.dataset&&ev.target.dataset.h;
+  const g=ev.target.closest('g.el');
+  if(!g){sel=null;draw();props();return}
+  const e=doc.elements.find(z=>z.id===g.dataset.id);
+  if(sel!==e.id){sel=e.id;draw();props()}
+  const p=mm(ev);
+  drag={mode:h==='rot'?'rot':h?'resize':'move',h,p0:p,e0:JSON.parse(JSON.stringify(e)),moved:false};
+  $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();
+});
+$('cv').addEventListener('pointermove',ev=>{
+  if(!drag)return;const e=cur();if(!e)return;const p=mm(ev),o=drag.e0;
+  const dx=p.x-drag.p0.x,dy=p.y-drag.p0.y;
+  if(!drag.moved){if(Math.hypot(dx,dy)<0.3)return;drag.moved=true;hist.push(JSON.stringify({...doc,elements:doc.elements.map(z=>z.id===e.id?o:z)}));fut=[]}
+  if(drag.mode==='move'){e.x=+(o.x+dx).toFixed(2);e.y=+(o.y+dy).toFixed(2)}
+  else if(drag.mode==='rot'){const cx=o.x+o.w/2,cy=o.y+o.h/2;let a=Math.atan2(p.y-cy,p.x-cx)*180/Math.PI+90;
+    if(ev.shiftKey)a=Math.round(a/15)*15; a=((a+540)%360)-180; e.rot=+a.toFixed(1)}
+  else{
+    const [hx,hy]=drag.h.split(',').map(Number),r=(o.rot||0)*Math.PI/180,c=Math.cos(r),s=Math.sin(r);
+    let lx=dx*c+dy*s, ly=-dx*s+dy*c;                      // 鼠标位移转到元素局部坐标
+    const keep=e.type==='latex'||e.type==='svg'&&!ev.altKey||ev.shiftKey;
+    let x0=hx<0?lx:0,x1=o.w+(hx>0?lx:0),y0=hy<0?ly:0,y1=o.h+(hy>0?ly:0);
+    let w=Math.max(2,x1-x0),h=Math.max(e.type==='line'||e.type==='arrow'?o.h:2,y1-y0);
+    if(e.type==='line'||e.type==='arrow'){y0=0;h=o.h}
+    if(keep&&hx&&hy){const k=Math.max(w/o.w,h/o.h);w=o.w*k;h=o.h*k}
+    else if(keep&&hx){const k=w/o.w;h=o.h*k}else if(keep&&hy){const k=h/o.h;w=o.w*k}
+    if(hx<0)x0=o.w-w;else x0=hx>0?0:(o.w-w)/2; if(hy<0)y0=o.h-h;else y0=hy>0?0:(o.h-h)/2;
+    const lcx=x0+w/2-o.w/2,lcy=y0+h/2-o.h/2;               // 新中心在旧局部坐标中的偏移
+    const pcx=o.x+o.w/2+lcx*c-lcy*s,pcy=o.y+o.h/2+lcx*s+lcy*c;
+    e.w=+w.toFixed(2);e.h=+h.toFixed(2);e.x=+(pcx-w/2).toFixed(2);e.y=+(pcy-h/2).toFixed(2);
+    if(e.type==='latex'){e.size=+(o.size*h/o.h).toFixed(2);e._anchorTL=true}
+    if(e.type==='text')e.autofit=false;
+  }
+  draw();props(true);
+});
+$('cv').addEventListener('pointerup',ev=>{if(drag&&drag.moved)autosave();drag=null});
+$('cv').addEventListener('dblclick',ev=>{const g=ev.target.closest('g.el');if(!g)return;const e=doc.elements.find(z=>z.id===g.dataset.id);if(e&&(e.type==='text'||e.type==='latex'))startEdit(e)});
+
+// 双击就地编辑
+function startEdit(e){
+  sel=e.id;draw();props();
+  const ta=$('edit'),wrap=$('wrap').getBoundingClientRect(),svg=$('cv').getScreenCTM();
+  const cx=(e.x+e.w/2)*svg.a+svg.e-wrap.left, cy=(e.y+e.h/2)*svg.d+svg.f-wrap.top;
+  const w=Math.max(e.w*zoom,160), h=Math.max(e.h*zoom,48);
+  Object.assign(ta.style,{left:(cx-w/2)+'px',top:(cy-h/2)+'px',width:w+'px',height:h+'px',transform:`rotate(${e.rot||0}deg)`,
+    fontSize:Math.max(12,(e.size||6)*zoom*0.62)+'px',fontFamily:e.type==='latex'?'ui-monospace,Menlo,monospace':''});
+  ta.value=e.type==='latex'?e.latex:e.text;ta.dataset.id=e.id;ta.hidden=false;ta.focus();ta.select();
+}
+function commitEdit(){const ta=$('edit');if(ta.hidden)return;const e=doc.elements.find(z=>z.id===ta.dataset.id);ta.hidden=true;
+  if(!e)return;const k=e.type==='latex'?'latex':'text';if(e[k]!==ta.value){snap();e[k]=ta.value;if(e.type==='text')e.autofit=e.autofit!==false;}draw();props()}
+$('edit').addEventListener('blur',commitEdit);
+$('edit').addEventListener('keydown',ev=>{if(ev.key==='Escape'){ev.preventDefault();commitEdit()}
+  if(ev.key==='Enter'&&(ev.metaKey||ev.ctrlKey)){ev.preventDefault();commitEdit()}});
+
+document.addEventListener('keydown',ev=>{
+  const t=ev.target.tagName;if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT')return;
+  const m=ev.metaKey||ev.ctrlKey;
+  if(m&&ev.key.toLowerCase()==='z'){ev.preventDefault();ev.shiftKey?redo():undo();return}
+  if(m&&ev.key.toLowerCase()==='d'){ev.preventDefault();dup();return}
+  if(m&&ev.key.toLowerCase()==='c'){const e=cur();if(e){window._clip=JSON.stringify(e);try{navigator.clipboard.writeText(CLIPMARK+window._clip)}catch(_){}}return}
+  const e=cur();if(!e)return;
+  if(ev.key==='Delete'||ev.key==='Backspace'){ev.preventDefault();del();return}
+  if(ev.key==='Enter'&&(e.type==='text'||e.type==='latex')){ev.preventDefault();startEdit(e);return}
+  const st=ev.shiftKey?5:0.5,mv={ArrowLeft:[-st,0],ArrowRight:[st,0],ArrowUp:[0,-st],ArrowDown:[0,st]}[ev.key];
+  if(mv){ev.preventDefault();snap();e.x=+(e.x+mv[0]).toFixed(2);e.y=+(e.y+mv[1]).toFixed(2);draw();props(true)}
+});
+
+// ⌘V：粘贴复制的元素；或把外部文字（如 AI 生成的 Markdown，含 $公式$）粘贴成一个新文本框
+const CLIPMARK='__PENPLOT_ELEMENT__';
+document.addEventListener('paste',ev=>{
+  const t=ev.target.tagName;if(t==='INPUT'||t==='TEXTAREA')return;
+  const txt=(ev.clipboardData&&ev.clipboardData.getData('text/plain'))||'';
+  ev.preventDefault();
+  if(txt.startsWith(CLIPMARK)||(!txt&&window._clip)){
+    const src=txt.startsWith(CLIPMARK)?txt.slice(CLIPMARK.length):window._clip;
+    snap();const n={...JSON.parse(src),id:uid()};n.x+=5;n.y+=5;doc.elements.push(n);sel=n.id;draw();props();return}
+  if(!txt.trim())return;
+  const [W]=paper(),w=tpl&&tpl.line_length?tpl.line_length-2:Math.min(160,W-30);
+  add('text',{text:txt.trim(),w,size:6.5,_noedit:true});
+  const e=cur();if(e){const [ox,oy]=origin();e.x=tpl&&tpl.rows?ox+1:15;e.y=tpl&&tpl.rows?oy-7:20;delete e._noedit;draw();props()}
+});
+
+// ------------------------------------------------------------ 属性面板
+const TN={text:'文本框',latex:'公式',rect:'矩形',ellipse:'椭圆',line:'直线',arrow:'箭头',svg:'矢量图'};
+function props(soft){
+  const e=cur(),P=$('props');
+  if(!e){P.innerHTML='<div class="hint">选中一个元素查看属性。双击文本框或公式可直接编辑内容。<br>⌘V 可直接粘贴文字 / AI 生成的 Markdown（含 $公式$）成文本框。<br>快捷键：Delete 删除 · ⌘D 复制 · ⌘Z 撤销 · 方向键微移（⇧ 大步）· 拖动上方圆点旋转（⇧ 吸附 15°）· ⇧ 拖角等比缩放</div>';return}
+  if(soft&&P.dataset.id===e.id){for(const k of ['x','y','w','h','rot','size'])if($('p_'+k)&&document.activeElement!==$('p_'+k))$('p_'+k).value=e[k];return}
+  P.dataset.id=e.id;
+  const num=(k,lab,step=0.5)=>`<label>${lab}</label><input id="p_${k}" type="number" step="${step}" value="${e[k]}" onchange="setp('${k}',+this.value)">`;
+  let h=`<h3>${TN[e.type]}</h3>`;
+  if(e.type==='text')h+=`<textarea id="p_text" oninput="setp('text',this.value,true)">${esc(e.text)}</textarea>
+    <div class="hint">换行=新行；行内公式写在 $…$ 里，独立公式用 $$…$$</div>
+    <div class="row">${num('size','字号',0.5)}${num('lh','行距',0.05)}</div>
+    <div class="row"><label>字间距</label><input id="p_char_space" type="number" step="0.1" value="${e.char_space||0}" onchange="setp('char_space',+this.value)"> mm</div>
+    <div class="row"><label>对齐</label><select onchange="setp('align',this.value)">${['left','center','right'].map(v=>`<option value="${v}" ${e.align===v?'selected':''}>${{left:'左',center:'中',right:'右'}[v]}</option>`).join('')}</select>
+      <label><input type="checkbox" ${e.autofit!==false?'checked':''} onchange="setp('autofit',this.checked)"> 高度随文字</label></div>`;
+  if(e.type==='latex')h+=`<textarea id="p_latex" style="font-family:ui-monospace,Menlo,monospace" oninput="setp('latex',this.value,true)">${esc(e.latex)}</textarea>
+    <div class="hint">LaTeX 语法（不用写 $）。拖动角点会等比缩放。</div><div class="row">${num('size','字号',0.5)}</div>`;
+  h+=`<h3>位置与大小（mm）</h3><div class="row">${num('x','X')}${num('y','Y')}</div><div class="row">${num('w','宽')}${num('h','高')}</div><div class="row">${num('rot','旋转°',1)}</div>`;
+  h+=`<h3>手写效果</h3><div class="row">${num('jitter','抖动',0.1)}<button onclick="setp('seed',Math.floor(Math.random()*1e6))">换一种写法</button></div>`;
+  const c=cache[e.id];if(c&&c.meta&&c.meta.error)h+=`<div class="err">${esc(c.meta.error)}</div>`;
+  P.innerHTML=h;
+}
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+let typingSnap=0;
+function setp(k,v,typing){const e=cur();if(!e)return;
+  if(!typing||Date.now()-typingSnap>1500)snap();if(typing)typingSnap=Date.now();
+  if(k==='size'&&e.type==='latex')e._anchorTL=false;
+  if(k==='h'&&e.type==='text')e.autofit=false;
+  e[k]=v;draw();if(!typing)props()}
+
+// ------------------------------------------------------------ SVG 导入（浏览器内采样成折线）
+async function importSvgUrl(u){importSvgText(await (await fetch(u)).text())}
+function importSvgFile(f){if(!f)return;const r=new FileReader();r.onload=()=>importSvgText(r.result);r.readAsText(f)}
+function importSvgText(txt){
+  const host=document.createElement('div');host.style.cssText='position:absolute;left:-9999px;top:0;visibility:hidden';
+  host.innerHTML=txt;document.body.appendChild(host);
+  const root=host.querySelector('svg');if(!root){alert('不是有效的 SVG');host.remove();return}
+  let vb=root.viewBox&&root.viewBox.baseVal&&root.viewBox.baseVal.width?root.viewBox.baseVal:null;
+  const bb=root.getBBox();const box=vb?[vb.x,vb.y,vb.width,vb.height]:[bb.x,bb.y,bb.width,bb.height];
+  const stepBase=Math.max(box[2],box[3])/500;
+  const paths=[];
+  const rootM=root.getScreenCTM().inverse();
+  for(const g of root.querySelectorAll('path,line,polyline,polygon,rect,circle,ellipse')){
+    if(g.closest('defs,clipPath,mask'))continue;
+    let L;try{L=g.getTotalLength()}catch(e){continue}
+    if(!L)continue;
+    const M=rootM.multiply(g.getScreenCTM());
+    const n=Math.max(2,Math.ceil(L/stepBase)),pts=[];let cur=[],prev=null;
+    for(let i=0;i<=n;i++){const p=g.getPointAtLength(L*i/n);const q=new DOMPoint(p.x,p.y).matrixTransform(M);
+      if(prev&&Math.hypot(q.x-prev.x,q.y-prev.y)>stepBase*4){if(cur.length>1)paths.push(cur);cur=[]}
+      cur.push([+q.x.toFixed(3),+q.y.toFixed(3)]);prev=q}
+    if(['polygon','rect','circle','ellipse'].includes(g.tagName)&&cur.length>1)cur.push(cur[0]);
+    if(cur.length>1)paths.push(cur);
+  }
+  host.remove();
+  if(!paths.length){alert('SVG 里没有可书写的线条（文字需转成路径）');return}
+  const w=Math.min(80,paper()[0]*0.5),h=w*box[3]/box[2];
+  add('svg',{w:+w.toFixed(1),h:+h.toFixed(1),vb:box,paths,jitter:0.4});
+}
+
+// ------------------------------------------------------------ 图片 -> 简笔画（服务端提取单线）
+let laFile=null, laId=null, laTimer=null;
+function lineartStart(f){if(!f)return;laFile=f;laId=null;$('laPanel').hidden=false;lineartRun()}
+['la_detail','la_dark','la_edges'].forEach(id=>$(id).addEventListener('input',()=>{clearTimeout(laTimer);laTimer=setTimeout(lineartRun,350)}));
+async function lineartRun(){
+  if(!laFile)return;$('la_msg').textContent='提取中…';
+  const q=`detail=${$('la_detail').value}&dark=${$('la_dark').value}&edges=${$('la_edges').value}`;
+  const r=await (await fetch('/api/lineart?'+q,{method:'POST',body:laFile})).json();
+  if(!r.ok){$('la_msg').innerHTML=`<span class="err">${esc(r.error)}</span>`;return}
+  const pts=r.paths.reduce((a,p)=>a+p.length,0);
+  $('la_msg').textContent=`${r.paths.length} 笔，${pts} 个点（已存 out/${r.svg}）。调滑块实时更新；拖动/缩放画布上的图形调整位置大小。`;
+  let e=doc.elements.find(z=>z.id===laId);
+  if(!e){const [W,H]=paper();const w=Math.min(W-30,140),h=w*r.h/r.w;
+    add('svg',{w:+w.toFixed(1),h:+h.toFixed(1),vb:[0,0,r.w,r.h],paths:r.paths,jitter:0.2,x:(W-w)/2,y:Math.max(10,(H-h)/2)});
+    e=cur();e.x=+((W-w)/2).toFixed(1);e.y=+Math.max(10,(H-h)/2).toFixed(1);laId=e.id}
+  else{snap();e.paths=r.paths;e.vb=[0,0,r.w,r.h]}
+  delete cache[e.id];draw();props()}
+function lineartDone(){$('laPanel').hidden=true;laFile=null;laId=null}
+
+// ------------------------------------------------------------ 模板 / 文档
+async function loadTpls(){
+  tpls=(await (await fetch('/api/templates')).json()).templates;
+  $('tpl').innerHTML='<option value="">无模板（A4 空白，原点=左上角）</option>'+tpls.map(t=>`<option value="${t.id}">${t.name}（${t.paper[0]}×${t.paper[1]}）</option>`).join('');
+  $('tpl').value=doc.template||'';tpl=tpls.find(t=>t.id===doc.template)||null;
+}
+$('tpl').onchange=()=>{snap();doc.template=$('tpl').value;tpl=tpls.find(t=>t.id===doc.template)||null;pv=null;draw();fit()};
+async function listDocs(){const d=(await (await fetch('/api/docs')).json()).docs;$('docs').innerHTML='<option value="">打开…</option>'+d.map(n=>`<option>${esc(n)}</option>`).join('')}
+async function saveDoc(){const r=await post('/api/doc_save',{name:$('docname').value,doc:{...doc,elements:doc.elements.map(e=>{const c={...e};delete c._anchorTL;return c})}});if(!r.ok)alert(r.error);else{listDocs();flash('已保存')}}
+async function openDoc(n){if(!n)return;const r=await (await fetch('/api/doc?name='+encodeURIComponent(n))).json();if(!r.ok)return alert(r.error);
+  snap();doc=r.doc;$('docname').value=n;sel=null;pv=null;afterLoad();fit();$('docs').value=''}
+function flash(t){$('gmsg').textContent=t;setTimeout(()=>{if($('gmsg').textContent===t)$('gmsg').textContent=''},2500)}
+
+// ------------------------------------------------------------ 书写
+async function genPreview(){
+  $('gmsg').textContent='生成中…';
+  const els=doc.elements.map(e=>e.type==='text'?{...e,deform:DF.get()}:e);
+  const r=await post('/api/gen_table',{template:doc.template,elements:els,write_feed:+$('wf').value,flip_y:$('fy').checked});
+  if(!r.ok){$('gmsg').innerHTML=`<span class="err">${esc(r.error)}</span>`;return false}
+  pv=r.pages[0].strokes;draw();
+  $('gmsg').textContent=`已生成 ${r.pages[0].file}：${pv.length} 笔，${r.pages[0].lines} 行 G-code。红色为将要书写的路径。`;return true}
+function clearPv(){pv=null;draw()}
+async function finalPreview(){if(!await genPreview())return;
+  FINAL.show({paper:paper(),image:tpl?'/templates/'+tpl.image:null,strokes:pv,name:`表格成品_${$('docname').value}`});
+  pv=null;draw()}
+async function startWrite(){
+  if(!await genPreview())return;
+  if(!confirm('纸已放好、笔尖已对准定位点并“锁定并设为原点”？开始书写。'))return;
+  const r=await post('/api/write',{page:0});if(!r.ok)alert(r.error);
+}
+setInterval(async()=>{try{const s=await (await fetch('/api/state')).json(),j=s.job;
+  $('bar').style.width=(j.n?100*j.i/j.n:0)+'%';
+  $('jobmsg').textContent=(s.connected?'已连接':'未连接')+(j.file?` · ${j.msg}${j.paused?'（已暂停）':''} ${j.i}/${j.n}`:'');}catch(e){}},800);
+
+// ------------------------------------------------------------ 缩放
+function zoomBy(k){zoom=Math.min(12,Math.max(1,zoom*k));draw()}
+function fit(){const st=$('stage'),[W,H]=paper();zoom=Math.max(1,Math.min((st.clientWidth-48)/(W+20),(st.clientHeight-48)/(H+20)));draw()}
+window.addEventListener('resize',()=>{});
+
+// ------------------------------------------------------------ 示例版面
+async function demo(){
+  snap();
+  const T=(type,o)=>({id:uid(),type,rot:0,jitter:0.6,seed:Math.floor(Math.random()*1e6),...DEF[type],...o});
+  doc={template:tpls.some(t=>t.id==='hust_letter')?'hust_letter':'',elements:[
+    T('text',{x:18,y:58,w:150,h:10,size:7,text:'共焦腔：两镜曲率半径 $R_1=R_2=L$，束腰在腔中心'}),
+    T('latex',{x:40,y:164,w:60,h:14,size:7,latex:'\\omega_0=\\sqrt{\\frac{L\\lambda}{2\\pi}}'}),
+    T('latex',{x:110,y:166,w:60,h:12,size:6,latex:'f=\\frac{L}{2}',rot:-6}),
+    T('rect',{x:20,y:186,w:70,h:28}),
+    T('text',{x:24,y:193,w:62,h:10,size:6,align:'center',text:'迭代：$e^{(k+1)}=Be^{(k)}$'}),
+    T('ellipse',{x:110,y:183,w:55,h:34,rot:12}),
+    T('text',{x:118,y:195,w:40,h:10,size:6,align:'center',text:'收敛条件'}),
+    T('arrow',{x:90,y:197,w:22,h:4})]};
+  tpl=tpls.find(t=>t.id===doc.template)||null;$('tpl').value=doc.template;sel=null;draw();fit();
+  await importSvgUrl('/static/sample_cavity.svg');
+  const e=cur();if(e){e.x=22;e.y=68;e.w=150;e.h=90;draw();props()}
+}
+
+// ------------------------------------------------------------ 启动
+(async()=>{
+  DF=mountDeform($('deform'),()=>{clearTimeout(window._dft);window._dft=setTimeout(draw,300)});
+  try{const s=JSON.parse(localStorage.getItem('table_doc')||'null');if(s){doc=s.doc;$('docname').value=s.name||'未命名'}}catch(e){}
+  await loadTpls();listDocs();fit();props();
+  const q=new URLSearchParams(location.search);
+  if(q.get('doc'))openDoc(q.get('doc'));
+  if(q.get('demo')){await demo();if(q.get('pv'))setTimeout(genPreview,2500)}
+})();
+</script>
+</body>
+</html>

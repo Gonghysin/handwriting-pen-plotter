@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写字机 · 纸张模板</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+:root{--bg:#f2f3f6;--card:#fff;--fg:#1d2330;--mute:#6b7280;--line:#dfe3e8;--acc:#2f5bea;--bad:#dc2626;--ok:#16a34a}
+@media (prefers-color-scheme: dark){:root{--bg:#121418;--card:#1c1f26;--fg:#e6e8ee;--mute:#9aa1ad;--line:#2d313b;--acc:#7b9bff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 -apple-system,"PingFang SC",sans-serif}
+a{color:var(--acc);text-decoration:none}
+button,input,select{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:5px 9px}
+button{cursor:pointer}button:hover{border-color:var(--acc)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+input[type=number]{width:78px}
+main{display:grid;grid-template-columns:320px 1fr;gap:14px;padding:14px 16px;max-width:1400px;margin:0 auto}
+@media (max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{font-size:14px;margin:0 0 10px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.row label{color:var(--mute);min-width:60px}
+.hint{color:var(--mute);font-size:12px}
+.list .it{display:flex;gap:10px;align-items:center;padding:8px;border:1px solid var(--line);border-radius:9px;margin-bottom:8px;cursor:pointer}
+.list .it:hover{border-color:var(--acc)}
+.list img{width:52px;height:70px;object-fit:cover;border-radius:4px;background:#ddd}
+.step{display:none}.step.on{display:block}
+.steps{display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap}
+.steps span{padding:3px 10px;border-radius:99px;background:var(--bg);color:var(--mute)}
+.steps span.on{background:var(--acc);color:#fff}
+svg{width:100%;height:auto;max-height:78vh;background:#333;border-radius:8px;touch-action:none;user-select:none}
+.err{color:var(--bad)}
+</style>
+</head>
+<body>
+
+<main>
+  <section class="card">
+    <h2>模板列表</h2>
+    <div class="list" id="list"></div>
+    <button class="primary" onclick="newTpl()">＋ 用照片新建模板</button>
+    <input type="file" id="file" accept="image/*,.heic,.heif" hidden onchange="upload(this.files[0]);this.value=''">
+    <p class="hint">约定：每个模板的<b>定位点 = 第一条书写横线的最左端</b>（没有横线的纸，在第 3 步手动点选定位点）。</p>
+  </section>
+
+  <section class="card">
+    <div class="steps"><span id="s1">① 照片 · 纸角</span><span id="s2">② 尺寸标定</span><span id="s3">③ 版式（横线 / 定位点）</span></div>
+
+    <div class="step" id="st0"><p class="hint">左侧选一个模板编辑，或用照片新建。照片要求：整张纸都在画面里，尽量正对拍；需要用社保卡标定尺寸时，把卡平放在纸上一起拍。</p></div>
+
+    <div class="step" id="st1">
+      <div class="row">
+        <button id="modePaper" class="primary" onclick="setMode('paper')">调整纸张四角</button>
+        <button id="modeCard" onclick="setMode('card')">点社保卡四角（可选）</button>
+        <span class="hint" id="modehint"></span>
+      </div>
+      <svg id="ph"></svg>
+      <div class="row">
+        <label>名称</label><input id="name" value="我的信纸" style="width:180px">
+        <label>编号</label><input id="tid" value="" style="width:140px" placeholder="字母数字">
+      </div>
+      <div class="row">
+        <label>纸宽 mm</label><input id="W" type="number" step="0.5" value="210">
+        <label>纸高 mm</label><input id="H" type="number" step="0.5" value="297">
+        <button onclick="cardSize()">用社保卡算尺寸</button>
+        <select onchange="if(this.value){const [w,h]=this.value.split('x');$('W').value=w;$('H').value=h}">
+          <option value="">常用尺寸…</option><option value="210x297">A4 210×297</option><option value="195x270">16 开 195×270</option>
+          <option value="185x260">正度16开 185×260</option><option value="148x210">A5 148×210</option><option value="176x250">B5 176×250</option></select>
+      </div>
+      <div class="row"><button class="primary" onclick="rectify()">校正并进入下一步 →</button><span id="m1" class="hint"></span></div>
+    </div>
+
+    <div class="step" id="st3">
+      <div class="row">
+        <label><input type="checkbox" id="hasNote" checked onchange="redraw3()"> 这张纸有书写横线（启用笔记写入格式）</label>
+        <button onclick="detect()">自动识别横线</button><span id="m3" class="hint"></span>
+      </div>
+      <div id="noteP">
+        <div class="row"><label>左边距</label><input id="nl" type="number" step="0.1"><label>右边距</label><input id="nr" type="number" step="0.1"></div>
+        <div class="row"><label>上边距</label><input id="nt" type="number" step="0.1"><span class="hint">纸顶 → 第一条横线</span></div>
+        <div class="row"><label>下边距</label><input id="nb" type="number" step="0.1"><span class="hint">最后一条横线 → 纸底（不填行数时用来算行数）</span></div>
+        <div class="row"><label>行距</label><input id="np" type="number" step="0.01"><label>行数</label><input id="nc" type="number" step="1"></div>
+        <div class="row" id="exRow"><label><input type="checkbox" id="useRows" onchange="redraw3()"> 使用实测的每行位置</label><span class="hint">（处理末行不等距等情况；修改行距/行数会自动取消）</span></div>
+      </div>
+      <div class="row hint" id="oinfo"></div>
+      <svg id="rv"></svg>
+      <div class="row"><button class="primary" onclick="saveTpl()">保存模板</button><span id="m4" class="hint"></span></div>
+    </div>
+  </section>
+</main>
+<script>
+const $=id=>document.getElementById(id), NS='http://www.w3.org/2000/svg';
+let T=null, raw=null, corners=null, card=[], mode='paper', drag=null, explicitRows=null, origin=null;
+async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
+function show(n){['st0','st1','st3'].forEach(s=>$(s).classList.toggle('on',s==='st'+n));
+  $('s1').classList.toggle('on',n===1);$('s2').classList.toggle('on',n===1);$('s3').classList.toggle('on',n===3)}
+async function loadList(){const ts=(await (await fetch('/api/templates')).json()).templates;
+  $('list').innerHTML=ts.map(t=>`<div class="it" onclick='edit(${JSON.stringify(t.id)})'><img src="/templates/${t.image}"><div><b>${t.name}</b><br><span class="hint">${t.paper[0]}×${t.paper[1]} mm${t.rows?` · ${t.rows.length} 行`:''}</span></div></div>`).join('')||'<p class="hint">还没有模板</p>';
+  window._ts=ts}
+function newTpl(){$('file').click()}
+async function upload(f){if(!f)return;show(1);$('m1').textContent='上传中…';
+  const r=await (await fetch('/api/tpl/upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(f.name)},body:f})).json();
+  if(!r.ok){$('m1').innerHTML=`<span class="err">${r.error}</span>`;return}
+  raw=r;card=[];T={id:'',name:'',paper:[210,297]};
+  corners=r.corners||[[r.w*.1,r.h*.1],[r.w*.9,r.h*.1],[r.w*.9,r.h*.9],[r.w*.1,r.h*.9]];
+  $('tid').value='tpl_'+r.raw.slice(0,6);$('name').value='新模板';
+  $('m1').textContent=r.corners?'已自动找到纸张四角，可拖动微调。':'没自动找到纸角，请拖动四个角点到纸的四角。';
+  setMode('paper');drawPhoto()}
+function setMode(m){mode=m;$('modePaper').classList.toggle('primary',m==='paper');$('modeCard').classList.toggle('primary',m==='card');
+  $('modehint').textContent=m==='card'?(card.length<4?`依次点击社保卡的 4 个角（已点 ${card.length}/4），点完可拖动`:'可拖动卡片角点微调；再点“用社保卡算尺寸”'):'拖动蓝色角点对准纸的四个角';
+  if(m==='card'&&card.length>=4){}drawPhoto()}
+function mk(t,a,p){const n=document.createElementNS(NS,t);for(const k in a)n.setAttribute(k,a[k]);p&&p.appendChild(n);return n}
+function drawPhoto(){const s=$('ph');s.setAttribute('viewBox',`0 0 ${raw.w} ${raw.h}`);s.innerHTML='';
+  mk('image',{href:raw.url,x:0,y:0,width:raw.w,height:raw.h},s);
+  const r=Math.max(raw.w,raw.h)/120;
+  mk('polygon',{points:corners.map(p=>p.join(',')).join(' '),fill:'rgba(47,91,234,.12)',stroke:'#2f5bea','stroke-width':r/3},s);
+  corners.forEach((p,i)=>{const c=mk('circle',{cx:p[0],cy:p[1],r,fill:'#2f5bea',stroke:'#fff','stroke-width':r/4,'data-k':'p'+i,style:'cursor:move'},s);
+    mk('text',{x:p[0]+r*1.4,y:p[1]-r*1.2,'font-size':r*2,fill:'#2f5bea',stroke:'#fff','stroke-width':r/6,'paint-order':'stroke'},s).textContent=['左上','右上','右下','左下'][i]});
+  if(card.length)mk('polygon',{points:card.map(p=>p.join(',')).join(' '),fill:'rgba(220,38,38,.12)',stroke:'#dc2626','stroke-width':r/3},s);
+  card.forEach((p,i)=>mk('circle',{cx:p[0],cy:p[1],r:r*.8,fill:'#dc2626',stroke:'#fff','stroke-width':r/4,'data-k':'c'+i,style:'cursor:move'},s));
+}
+function pt(svg,ev){const p=svg.createSVGPoint();p.x=ev.clientX;p.y=ev.clientY;return p.matrixTransform(svg.getScreenCTM().inverse())}
+$('ph').addEventListener('pointerdown',ev=>{const k=ev.target.dataset&&ev.target.dataset.k;const p=pt($('ph'),ev);
+  if(k){drag=k;$('ph').setPointerCapture(ev.pointerId);return}
+  if(mode==='card'&&card.length<4){card.push([p.x,p.y]);setMode('card')}});
+$('ph').addEventListener('pointermove',ev=>{if(!drag)return;const p=pt($('ph'),ev);const i=+drag.slice(1);
+  (drag[0]==='p'?corners:card)[i]=[+p.x.toFixed(1),+p.y.toFixed(1)];drawPhoto()});
+$('ph').addEventListener('pointerup',()=>drag=null);
+async function cardSize(){if(card.length<4){setMode('card');return alert('请先在照片上点社保卡的 4 个角')}
+  const r=await post('/api/tpl/card_size',{corners,card});if(!r.ok)return alert(r.error);$('W').value=r.W;$('H').value=r.H;
+  $('m1').textContent=`社保卡标定：纸张约 ${r.W} × ${r.H} mm`}
+async function rectify(){const id=$('tid').value.trim();if(!/^[\w-]+$/.test(id))return alert('编号只能用字母、数字、下划线');
+  $('m1').textContent='校正中…';
+  const r=await post('/api/tpl/rectify',{raw:raw.raw,corners,W:+$('W').value,H:+$('H').value,id});
+  if(!r.ok){$('m1').innerHTML=`<span class="err">${r.error}</span>`;return}
+  T={id,name:$('name').value,paper:[+$('W').value,+$('H').value],image:r.image+'?v='+Date.now()};explicitRows=null;origin=null;
+  ['nl','nr','nt','nb','np','nc'].forEach(k=>$(k).value='');show(3);await detect();}
+function edit(id){const t=window._ts.find(x=>x.id===id);T=JSON.parse(JSON.stringify(t));raw=null;show(3);
+  const n=t.note;$('hasNote').checked=!!n;explicitRows=n&&n.rows?n.rows:null;origin=t.origin;
+  if(n){$('nl').value=n.left;$('nr').value=n.right;$('nt').value=n.top;$('nb').value=n.bottom??'';$('np').value=n.pitch;$('nc').value=n.count??''}
+  $('useRows').checked=!!explicitRows;$('m3').textContent='';$('m4').textContent='';redraw3()}
+async function detect(){$('m3').textContent='识别中…';
+  const r=await post('/api/tpl/detect',{image:T.image.split('?')[0],W:T.paper[0],H:T.paper[1]});
+  if(!r.ok){$('m3').innerHTML=`<span class="err">${r.error}（可手动填写）</span>`;redraw3();return}
+  $('nl').value=r.left;$('nr').value=r.right;$('nt').value=r.top;$('nb').value=r.bottom;$('np').value=r.pitch;$('nc').value=r.count;
+  explicitRows=null;$('useRows').checked=false;$('hasNote').checked=true;
+  $('m3').textContent=`识别到 ${r.count} 条等距横线，行距 ${r.pitch} mm。请对照下图检查，不对就手动改。`;redraw3()}
+['nl','nr','nt','nb','np','nc'].forEach(k=>$(k).addEventListener('input',()=>{if(k==='np'||k==='nc'){$('useRows').checked=false}redraw3()}));
+function rows(){if($('useRows').checked&&explicitRows)return explicitRows;
+  const p=+$('np').value;if(!p)return [];let c=+$('nc').value;
+  if(!c){c=Math.floor((T.paper[1]-(+$('nt').value)-(+$('nb').value||0))/p)+1}
+  return Array.from({length:Math.max(0,c)},(_,k)=>+(k*p).toFixed(3))}
+function redraw3(){if(!T)return;const [W,H]=T.paper,s=$('rv'),note=$('hasNote').checked;
+  $('noteP').style.display=note?'':'none';$('exRow').style.display=explicitRows?'':'none';
+  s.setAttribute('viewBox',`-5 -5 ${W+10} ${H+10}`);s.innerHTML='';
+  mk('image',{href:'/templates/'+T.image,x:0,y:0,width:W,height:H,preserveAspectRatio:'none'},s);
+  let o;
+  if(note){const l=+$('nl').value,r=+$('nr').value,t=+$('nt').value;
+    rows().forEach((y,k)=>{mk('line',{x1:l,y1:t+y,x2:W-r,y2:t+y,stroke:'#f59e0b','stroke-width':.35,opacity:.9},s);
+      mk('text',{x:l-1.5,y:t+y+1,'font-size':3,'text-anchor':'end',fill:'#f59e0b'},s).textContent=k+1});
+    o=[l,t];$('oinfo').textContent=`定位点（第一条横线最左端）：X ${l} mm，Y ${t} mm；共 ${rows().length} 行，每行 ${(W-l-r).toFixed(1)} mm。橙色线应与纸上横线重合。`}
+  else{o=origin||[0,0];$('oinfo').textContent=`无横线模板：在图上点击设置定位点。当前定位点 X ${o[0].toFixed(1)}，Y ${o[1].toFixed(1)} mm。`}
+  mk('line',{x1:o[0]-5,y1:o[1],x2:o[0]+5,y2:o[1],stroke:'#dc2626','stroke-width':.5},s);
+  mk('line',{x1:o[0],y1:o[1]-5,x2:o[0],y2:o[1]+5,stroke:'#dc2626','stroke-width':.5},s);
+  mk('circle',{cx:o[0],cy:o[1],r:1.5,fill:'none',stroke:'#dc2626','stroke-width':.4},s)}
+$('rv').addEventListener('click',ev=>{if($('hasNote').checked)return;const p=pt($('rv'),ev);origin=[+p.x.toFixed(1),+p.y.toFixed(1)];redraw3()});
+async function saveTpl(){const t={id:T.id,name:T.id&&raw?$('name').value:T.name,paper:T.paper,image:T.image.split('?')[0]};
+  if(raw)t.name=$('name').value;
+  if($('hasNote').checked){t.note={left:+$('nl').value,right:+$('nr').value,top:+$('nt').value,bottom:+$('nb').value||0,pitch:+$('np').value,count:+$('nc').value||0};
+    if($('useRows').checked&&explicitRows)t.note.rows=explicitRows}
+  else t.origin=origin||[0,0];
+  const r=await post('/api/tpl/save',{t});if(!r.ok)return alert(r.error);$('m4').textContent='已保存 ✓';loadList()}
+show(0);loadList();
+</script>
+<script src="/static/nav.js"></script>
+</body>
+</html>

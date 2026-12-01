@@ -1,0 +1,14 @@
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+# 个人数据：手写字体、日志、生成结果、保存的版面、本机配置
+fonts/
+logs/
+out/
+layouts/
+console_config.json
+samples/
+# 模板照片（含个人笔迹/纸张实拍），只提交参数 JSON
+templates/*.jpg
+templates/raw/

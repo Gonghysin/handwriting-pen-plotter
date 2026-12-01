@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写字机 · 设备与对点</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+.chips{display:flex;flex-wrap:wrap;gap:5px}
+.chip{padding:4px 10px}
+.chip.sel{background:var(--acc);border-color:var(--acc);color:#fff}
+.pad{display:grid;grid-template-columns:repeat(3,70px);grid-template-rows:repeat(3,54px);gap:6px;margin:10px 0}
+.pad button{padding:0;font-size:15px}
+.steps li{margin:4px 0}
+#log{height:240px;overflow:auto;background:var(--bg);border-radius:8px;padding:8px;font:12px/1.55 ui-monospace,Menlo,monospace;white-space:pre-wrap}
+.full{grid-column:1/-1}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="grid">
+
+  <section class="card">
+    <h2>对点设原点（每次换纸后做一次）</h2>
+    <ol class="steps">
+      <li><button class="big" onclick="NAV.act('release','释放电机（抬笔后断电，可手推）')">① 释放电机</button>
+        <span class="hint">抬笔并断电，三个轴都能用手推</span></li>
+      <li>用手把笔尖推到纸上<b>定位点</b>正上方<br><span class="hint">笔记 / 表格模板约定：第一条书写横线的最左端</span></li>
+      <li><button class="big primary" onclick="NAV.lock()">② 锁定并设为原点</button></li>
+      <li><button onclick="NAV.act('dot','落笔点一下（检查对位）')">③ 落笔点一下</button>
+        <span class="hint">墨点没对准就从 ① 重来</span></li>
+    </ol>
+    <h3>或者用按钮移动到定位点后</h3>
+    <div class="row"><button onclick="if(confirm('把当前位置设为原点 (X0 Y0)？'))act({action:'set_origin',label:'设当前位置为原点'})">当前位置设为原点 (XY)</button></div>
+  </section>
+
+  <section class="card">
+    <h2>抬笔 / 落笔</h2>
+    <div class="row">
+      <button class="primary big" onclick="act({action:'pen_down',label:'落笔'})">落笔</button>
+      <button class="big" onclick="act({action:'pen_up',label:'抬笔'})">抬笔</button>
+      <button onclick="act({action:'test_line',len:val('tl'),label:'画测试横线 '+val('tl')+'mm'})">画测试线</button>
+      <input id="tl" type="number" value="10" step="1"> mm
+    </div>
+    <div class="row"><label class="k">落笔 Z</label><input id="pd" type="number" step="0.1"><label class="k">抬笔 Z</label><input id="pu" type="number" step="0.1"></div>
+    <div class="row"><label class="k">Z 速度</label><input id="zf" type="number" step="100"><button onclick="saveCfg()">保存</button></div>
+    <h3>Z 微调（越大越低）· 小量程 / 大量程</h3>
+    <div class="chips" data-group="z" data-vals="0.1,0.2,0.5,1"></div>
+    <div class="chips" data-group="z" data-vals="2,5,10" style="margin-top:5px"></div>
+    <div class="row">
+      <button onclick="zjog(1)">Z+ 往下压</button><button onclick="zjog(-1)">Z− 往上抬</button>
+      <button onclick="useZ()">当前 Z 设为落笔值</button>
+    </div>
+    <div class="row">
+      <button onclick="if(confirm('把笔现在的实际高度当作 Z0？'))act({action:'raw',cmd:'G10 L20 P1 Z0',label:'当前高度设为 Z0'})">当前高度设为 Z0</button>
+      <span class="hint">Z 失步、读数和实际对不上时用</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>移动（XY）</h2>
+    <h3>步长 · 小量程 / 大量程 (mm)</h3>
+    <div class="chips" data-group="xy" data-vals="0.1,0.5,1,2"></div>
+    <div class="chips" data-group="xy" data-vals="5,10,20,50" style="margin-top:5px"></div>
+    <div class="pad">
+      <span></span><button onclick="jog(0,-1)">↑<br><small>Y−</small></button><span></span>
+      <button onclick="jog(-1,0)">←<br><small>X−</small></button>
+      <button style="font-size:12px" onclick="act({action:'home',label:'抬笔回原点'})">回原点</button>
+      <button onclick="jog(1,0)">→<br><small>X+</small></button>
+      <span></span><button onclick="jog(0,1)">↓<br><small>Y+</small></button><span></span>
+    </div>
+    <div class="row"><label class="k">移动速度</label><input id="feed" type="number" step="100"> mm/min <button onclick="saveCfg()">保存</button></div>
+  </section>
+
+  <section class="card">
+    <h2>连接与高级</h2>
+    <div class="row"><select id="port"></select><button onclick="NAV.post('/api/connect',{port:$('port').value})">连接</button><button onclick="NAV.post('/api/disconnect')">断开</button></div>
+    <div class="row"><button onclick="act({action:'unlock',label:'解锁 $X'})">解锁 $X</button><button onclick="act({action:'raw',cmd:'$$',label:'读取固件设置'})">读取固件设置 $$</button></div>
+    <h3>自定义 G-code（一行一条）</h3>
+    <textarea id="raw" rows="4" placeholder="G1 Z5 F3000&#10;$110=8000"></textarea>
+    <div class="row"><button onclick="act({action:'raw',cmd:$('raw').value,label:'自定义指令'})">发送</button></div>
+    <div class="hint">当前固件要点：$1=255 电机常保持（原值 25）；$110/$111=8000 XY 最高速度（原值 5000）；$11=0.02（原值 0.010）。</div>
+  </section>
+
+  <section class="card full">
+    <h2>操作日志 <span class="hint">（同时写入 pen_plotter/logs/）</span></h2>
+    <div id="log"></div>
+  </section>
+</div>
+</div>
+<script src="/static/nav.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const val=id=>parseFloat($(id).value);
+const step={z:1,xy:1};
+document.querySelectorAll('.chips').forEach(el=>{const g=el.dataset.group;
+  el.dataset.vals.split(',').forEach(v=>{const b=document.createElement('button');b.className='chip';b.textContent=v;b.dataset.v=v;b.dataset.g=g;b.onclick=()=>pick(g,v);el.appendChild(b)})});
+function pick(g,v){step[g]=parseFloat(v);document.querySelectorAll(`.chip[data-g="${g}"]`).forEach(b=>b.classList.toggle('sel',b.dataset.v===String(v)));try{localStorage.setItem('step_'+g,v)}catch(e){}}
+let sz='1',sxy='1';try{sz=localStorage.getItem('step_z')||'1';sxy=localStorage.getItem('step_xy')||'1'}catch(e){}
+pick('z',sz);pick('xy',sxy);
+async function act(a){a.feed=val('feed');document.body.classList.add('busy');try{await NAV.post('/api/action',a)}finally{document.body.classList.remove('busy')}}
+function jog(sx,sy){const d=step.xy;act({action:'jog',dx:sx*d,dy:sy*d,label:`移动 ${sx?('X'+(sx>0?'+':'−')+d):('Y'+(sy>0?'+':'−')+d)} mm`})}
+function zjog(s){const d=step.z;act({action:'zjog',dz:s*d,label:`Z ${s>0?'+':'−'}${d}（${s>0?'往下压':'往上抬'}）`})}
+function saveCfg(){NAV.post('/api/cfg',{pen_down:val('pd'),pen_up:val('pu'),feed:val('feed'),z_feed:val('zf')})}
+function useZ(){const p=NAV.state&&NAV.state.pos;if(!p)return;$('pd').value=p[2];saveCfg()}
+let loaded=false;
+NAV.on(s=>{
+  if(!loaded){$('pd').value=s.cfg.pen_down;$('pu').value=s.cfg.pen_up;$('feed').value=s.cfg.feed;$('zf').value=s.cfg.z_feed;loaded=true}
+  const sel=$('port'),k=s.ports.join('|');if(sel.dataset.k!==k){sel.innerHTML=s.ports.map(p=>`<option>${p}</option>`).join('')||'<option value="">无串口</option>';sel.dataset.k=k}
+  const L=$('log'),bottom=L.scrollTop+L.clientHeight>=L.scrollHeight-20,t=s.logs.join('\n');
+  if(L.textContent!==t){L.textContent=t;if(bottom)L.scrollTop=L.scrollHeight}
+});
+</script>
+</body>
+</html>

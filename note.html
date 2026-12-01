@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>写字机 · 笔记模式</title>
+<link rel="stylesheet" href="/static/common.css">
+<style>
+.wr{display:grid;grid-template-columns:minmax(320px,1fr) minmax(300px,520px);gap:14px;align-items:start}
+@media (max-width:900px){.wr{grid-template-columns:1fr}}
+#txt{min-height:300px;font-size:14px;line-height:1.6}
+#pv{width:100%;background:var(--card);border-radius:10px;border:1px solid var(--line);display:block}
+#pv polyline{fill:none;stroke:var(--ink);stroke-width:.35;stroke-linecap:round;stroke-linejoin:round}
+@media (prefers-color-scheme: dark){#pv polyline{stroke:#1a237e}}
+.sticky{position:sticky;top:64px}
+</style>
+</head>
+<body>
+<div class="page">
+<div class="wr">
+  <section class="card">
+    <h2>笔记写入格式</h2>
+    <div class="row"><label class="k">纸张模板</label><select id="tpl"></select><span class="hint" id="tplhint"></span></div>
+    <textarea id="txt" placeholder="输入要写的文字。&#10;每个换行开始新的一行；行内公式写成 $x^2$，独立公式写成 $$...$$（会居中并按需要占多行）。"></textarea>
+    <div class="row"><button onclick="loadSample()">载入示例（迭代法）</button><button onclick="if(confirm('清空文字？')){$('txt').value='';save()}">清空</button></div>
+    <div class="row hint">可直接粘贴 AI 生成的 Markdown：$…$ / \(…\) 行内公式，$$…$$ / \[…\] 独立公式（aligned 多行会拆行），标题、粗体、列表等标记会自动去掉。默认连续空行合并；勾选“保留空行”则空行也占一行。</div>
+
+    <h3>字</h3>
+    <div class="row">
+      <label class="k">字号</label><input id="size" type="number" value="7.5" step="0.5"> mm
+      <label class="k">公式比例</label><input id="ms" type="number" value="0.72" step="0.02">
+      <label class="k">字间距</label><input id="cs" type="number" value="0" step="0.1"> mm
+    </div>
+    <div class="row" id="tplOpts">
+      <label class="k">字底离横线</label><input id="gap" type="number" value="1.2" step="0.2"> mm
+      <label class="k">行首留白</label><input id="pad" type="number" value="1" step="0.5"> mm
+    </div>
+    <details><summary class="hint" style="cursor:pointer;margin:6px 0">字体变形（随机大小 / 间距 / 倾斜 / 拉伸）</summary><div id="deform"></div></details>
+    <div class="row">
+      <label class="k">段首缩进</label><input id="ind" type="number" value="0" step="1"> 字
+      <label><input type="checkbox" id="blank"> 保留空行</label>
+    </div>
+    <div id="freeOpts">
+      <h3>无模板时（A4 自由排版）</h3>
+      <div class="row"><label class="k">行距</label><input id="lh" type="number" value="10" step="0.5"> mm
+        <label class="k">书写区</label>宽 <input id="w" type="number" value="170"> 高 <input id="h" type="number" value="257"> mm</div>
+      <div class="row"><label class="k">边距</label>左 <input id="ml" type="number" value="20"> 上 <input id="mt" type="number" value="20"> mm</div>
+      <div class="row"><label class="k">定位点</label>X <input id="ax" type="number" value="20" step="0.5"> Y <input id="ay" type="number" value="20" step="0.5"> mm <span class="hint">可在预览上点击</span></div>
+    </div>
+
+    <h3>书写</h3>
+    <div class="row"><label class="k">速度 F</label><input id="wf" type="number" value="8000" step="250"><label><input type="checkbox" id="fy"> Y 轴反向</label></div>
+    <div class="row">
+      <button class="primary" onclick="gen()">生成预览</button>
+      <button onclick="finalPreview()">成品预览</button>
+      <select id="page"></select>
+      <button class="primary" onclick="startWrite()">开始书写</button>
+      <button onclick="NAV.post('/api/pause')">暂停</button>
+      <button onclick="NAV.post('/api/resume')">继续</button>
+      <button onclick="NAV.abort()">终止</button>
+    </div>
+    <div class="row"><div class="bar"><i id="bar"></i></div><span id="jobmsg" class="hint"></span></div>
+    <div class="hint" id="gmsg"></div>
+  </section>
+
+  <section class="sticky">
+    <svg id="pv" viewBox="-5 -5 220 307"></svg>
+    <div class="hint" id="pvhint" style="margin-top:6px"></div>
+  </section>
+</div>
+</div>
+<script src="/static/nav.js"></script>
+<script src="/static/deform.js"></script>
+<script src="/static/final.js"></script>
+<script>
+const $=id=>document.getElementById(id), val=id=>parseFloat($(id).value);
+let tpls=[],tpl=null,pages=[];
+const DF=mountDeform($('deform'));
+function save(){try{localStorage.setItem('note_v2',JSON.stringify({txt:$('txt').value,tpl:$('tpl').value,size:$('size').value,ms:$('ms').value,gap:$('gap').value,cs:$('cs').value}))}catch(e){}}
+function restore(){try{const s=JSON.parse(localStorage.getItem('note_v2')||'null');if(!s)return null;$('txt').value=s.txt||'';for(const k of ['size','ms','gap','cs'])if(s[k]!=null&&s[k]!=='')$(k).value=s[k];return s.tpl}catch(e){return null}}
+['size','ms','gap','cs'].forEach(k=>$(k).addEventListener('input',save));
+$('txt').addEventListener('input',save);
+async function loadSample(){$('txt').value=await (await fetch('/static/sample_note.txt')).text();save()}
+async function init(){
+  const saved=restore();
+  if(!$('txt').value)$('txt').value=await (await fetch('/static/sample_note.txt')).text().catch(()=>'')||'';
+  tpls=(await (await fetch('/api/templates')).json()).templates.filter(t=>t.rows);
+  $('tpl').innerHTML=tpls.map(t=>`<option value="${t.id}">${t.name}（${t.rows.length} 行）</option>`).join('')+'<option value="">无模板（A4 自由排版）</option>';
+  if(saved!==null&&[...$('tpl').options].some(o=>o.value===saved))$('tpl').value=saved;
+  setTpl();
+}
+function setTpl(){tpl=tpls.find(t=>t.id===$('tpl').value)||null;save();
+  $('freeOpts').style.display=tpl?'none':'';$('tplOpts').style.display=tpl?'':'none';
+  $('tplhint').textContent=tpl?`${tpl.paper[0]}×${tpl.paper[1]}mm · 行距 ${(tpl.rows[1]-tpl.rows[0]).toFixed(1)} · 每行 ${tpl.line_length}mm`:'';
+  $('pvhint').textContent=tpl?'红色十字 = 第一条横线最左端 = 机器原点。写之前先在顶部“释放电机 → 对点 → 锁定设原点”。':'红色十字是定位点（机器原点），虚线框是书写区；点击预览可移动定位点。';
+  const [W,H]=tpl?tpl.paper:[210,297];$('pv').setAttribute('viewBox',`-5 -5 ${W+10} ${H+10}`);
+  pages=[];$('page').innerHTML='';draw(0)}
+$('tpl').onchange=setTpl;
+async function gen(){
+  const b={text:$('txt').value,size:val('size'),math_scale:val('ms'),jitter:0.6,char_space:val('cs'),deform:DF.get(),indent:val('ind'),keep_blank:$('blank').checked,
+    write_feed:val('wf'),flip_y:$('fy').checked,template:tpl?tpl.id:'',baseline_gap:val('gap'),line_pad:val('pad'),
+    line_height:val('lh'),width:val('w'),height:val('h'),margin_left:val('ml')-val('ax'),margin_top:val('mt')-val('ay')};
+  $('gmsg').textContent='生成中…';document.body.classList.add('busy');
+  try{const j=await NAV.post('/api/gen',b);if(j.ok){pages=j.pages;
+    $('page').innerHTML=pages.map((p,i)=>`<option value="${i}">第 ${i+1} 页（${p.strokes.length} 笔）</option>`).join('');draw(0);
+    $('gmsg').textContent=`共 ${pages.length} 页。`}else $('gmsg').textContent=''}
+  finally{document.body.classList.remove('busy')}}
+$('page').onchange=e=>draw(+e.target.value);
+function draw(i){
+  const p=pages[i];let s,ax,ay;
+  if(tpl){[ax,ay]=tpl.origin;const [W,H]=tpl.paper;
+    s=`<image href="/templates/${tpl.image}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none"/>`;
+    tpl.rows.forEach((r,k)=>s+=`<text x="${ax-1.5}" y="${ay+r-0.6}" font-size="2.6" text-anchor="end" fill="#999">${k+1}</text>`)}
+  else{ax=val('ax');ay=val('ay');
+    s=`<rect x="0" y="0" width="210" height="297" fill="#fff" stroke="#ccc" stroke-width=".5"/>`+
+      `<rect x="${val('ml')}" y="${val('mt')}" width="${val('w')}" height="${val('h')}" fill="none" stroke="#aaa" stroke-dasharray="2 2" stroke-width=".3"/>`}
+  if(p)for(const st of p.strokes)s+=`<polyline points="${st.map(q=>(q[0]+ax)+','+(q[1]+ay)).join(' ')}"/>`;
+  s+=`<g stroke="#dc2626" stroke-width=".5"><line x1="${ax-6}" y1="${ay}" x2="${ax+6}" y2="${ay}"/><line x1="${ax}" y1="${ay-6}" x2="${ax}" y2="${ay+6}"/></g><circle cx="${ax}" cy="${ay}" r="1.6" fill="none" stroke="#dc2626" stroke-width=".4"/>`;
+  $('pv').innerHTML=s}
+$('pv').addEventListener('click',e=>{if(tpl)return;const svg=e.currentTarget,pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;
+  const q=pt.matrixTransform(svg.getScreenCTM().inverse());$('ax').value=Math.round(q.x*2)/2;$('ay').value=Math.round(q.y*2)/2;pages=[];$('page').innerHTML='';draw(0)});
+['ml','mt','w','h','ax','ay'].forEach(id=>$(id).addEventListener('input',()=>{pages=[];$('page').innerHTML='';draw(0)}));
+async function finalPreview(){
+  if(!pages.length)await gen(); if(!pages.length)return;
+  const i=+$('page').value||0,p=pages[i];
+  const [ax,ay]=tpl?tpl.origin:[val('ax'),val('ay')];
+  FINAL.show({paper:tpl?tpl.paper:[210,297],image:tpl?'/templates/'+tpl.image:null,
+    strokes:p.strokes.map(s=>s.map(([x,y])=>[x+ax,y+ay])),name:`笔记成品_第${i+1}页`});
+}
+async function startWrite(){if(!pages.length)return alert('请先生成预览');
+  if(!confirm('纸已放好、笔尖已对准定位点并锁定设原点？开始书写。'))return;NAV.post('/api/write',{page:+$('page').value})}
+NAV.on(s=>{const j=s.job;$('bar').style.width=(j.n?100*j.i/j.n:0)+'%';$('jobmsg').textContent=j.file?`${j.msg}${j.paused?'（已暂停）':''} ${j.i}/${j.n}`:''});
+init();
+</script>
+</body>
+</html>

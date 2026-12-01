@@ -1,0 +1,38 @@
+:root{--bg:#f2f3f6;--card:#fff;--fg:#1d2330;--mute:#6b7280;--line:#e1e4ea;--acc:#2f5bea;--acc2:#e8eeff;--ok:#16a34a;--bad:#dc2626;--ink:#14205a}
+@media (prefers-color-scheme: dark){:root{--bg:#121418;--card:#1c1f26;--fg:#e6e8ee;--mute:#9aa1ad;--line:#2d313b;--acc:#7b9bff;--acc2:#243056}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 -apple-system,"PingFang SC","Helvetica Neue",sans-serif}
+a{color:var(--acc);text-decoration:none}
+button,select,input,textarea{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:5px 10px}
+button{cursor:pointer}
+button:hover{border-color:var(--acc)}
+button:active{transform:translateY(1px)}
+button.primary{background:var(--acc);border-color:var(--acc);color:#fff}
+button.big{font-size:15px;padding:10px 16px}
+button.stop{background:var(--bad);border-color:var(--bad);color:#fff;font-weight:600}
+input[type=number]{width:76px}
+textarea{width:100%;resize:vertical}
+.hint{color:var(--mute);font-size:12px}
+.err{color:var(--bad)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0}
+.row>label.k{color:var(--mute);min-width:64px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card h2{font-size:14px;margin:0 0 10px}
+.card h3{font-size:12px;margin:14px 0 6px;color:var(--mute);font-weight:600}
+.page{max-width:1320px;margin:0 auto;padding:14px 16px}
+.bar{height:8px;background:var(--bg);border-radius:99px;overflow:hidden;flex:1;min-width:120px}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .4s}
+.busy{opacity:.55;pointer-events:none}
+/* 顶部导航 */
+header.nav{position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:10px;align-items:center;padding:8px 16px;background:var(--card);border-bottom:1px solid var(--line)}
+header.nav .brand{font-size:15px;margin-right:4px}
+header.nav nav{display:flex;gap:2px;background:var(--bg);border-radius:9px;padding:3px}
+header.nav nav a{padding:5px 12px;border-radius:7px;color:var(--fg)}
+header.nav nav a.on{background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.12);font-weight:600}
+header.nav .sp{flex:1}
+header.nav .pill{padding:3px 10px;border-radius:99px;background:var(--acc2);font-variant-numeric:tabular-nums;white-space:nowrap}
+header.nav .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);display:inline-block;margin-right:6px;vertical-align:0}
+header.nav .dot.on{background:var(--ok)}
+header.nav .grp{display:flex;gap:4px}
+header.nav .grp button{padding:5px 9px}
+@media (max-width:760px){header.nav .grp,#nv_pos{display:none}}
