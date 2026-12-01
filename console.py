@@ -172,7 +172,7 @@ CFG = load_cfg()
 # ---------------------------------------------------------------- 写字任务
 sys.path.insert(0, str(HERE))
 import plotter  # noqa: E402
-import rich, elements, templates_lib  # noqa: E402
+import rich, elements, templates_lib, penplot  # noqa: E402
 
 _font = None
 JOB = {"running": False, "paused": False, "i": 0, "n": 0, "file": "", "msg": "", "stop": False, "t0": 0}
@@ -550,6 +550,32 @@ class H(BaseHTTPRequestHandler):
                 return self._json({"ok": True, "strokes": [[[round(x, 2), round(y, 2)] for x, y in t] for t in st], **meta})
             if self.path == "/api/gen_table":
                 return self._json({"ok": True, "pages": gen_table(a)})
+            if self.path in ("/api/doc_compile", "/api/doc_write"):
+                # 统一文件格式 .penplot.json -> 笔画 / G-code（AI 与命令行用；网页用 /api/gen 与 /api/gen_table）
+                d = penplot.normalize(a["doc"])
+                errs, warns = penplot.validate(d, font())
+                if errs:
+                    raise RuntimeError("；".join(errs))
+                res = penplot.compile_doc(d, font())
+                out = HERE / "out"; out.mkdir(exist_ok=True)
+                stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+                PAGES.clear(); pages = []
+                for i, pg in enumerate(res["pages"], 1):
+                    g = out / f"doc_{stamp}_p{i}.gcode"
+                    text, machine = penplot.gcode_of(pg, res["origin"], d, CFG)
+                    g.write_text(text, encoding="utf-8"); PAGES.append((g, machine))
+                    pages.append({"file": g.name, "lines": len(text.splitlines()), "strokes": len(pg),
+                                  "minutes": round(penplot.estimate_seconds(text) / 60, 1)})
+                log("书写", f"排版文件编译（{d['mode']}）：{len(pages)} 页，模板 {d['template'] or '无'}，定位点 {res['origin']}")
+                if self.path == "/api/doc_compile":
+                    return self._json({"ok": True, "pages": pages, "warnings": warns, "origin": res["origin"], "paper": res["paper"]})
+                if JOB["running"]:
+                    raise RuntimeError("已有书写任务在进行")
+                if not M.ser:
+                    raise RuntimeError("未连接写字机")
+                idx = int(a.get("page", 0))
+                threading.Thread(target=run_job, args=(PAGES[idx][0],), daemon=True).start()
+                return self._json({"ok": True, **pages[idx], "warnings": warns})
             if self.path == "/api/doc_save":
                 name = Path(a["name"]).name.strip()
                 if not name:

@@ -162,9 +162,55 @@ _SIMPLE = [(r"\\[dt]frac", r"\\frac"), (r"\\displaystyle|\\textstyle|\\limits|\\
            (r"\\mathrm\{d\}", "d"), (r"\\eqref\{[^{}]*\}", ""), (r"\\middle", ""), (r"\\Bigl|\\Bigr|\\bigl|\\bigr|\\Big|\\big", "")]
 
 
+def _brace_args(s):
+    """\\frac L2、\\frac12、\\sqrt x、\\frac{f\\lambda}\\pi 这类省略花括号的参数补上 {}（mathtext 不认）。"""
+    nargs = {"frac": 2, "dfrac": 2, "tfrac": 2, "binom": 2, "sqrt": 1}
+    out, i, n = [], 0, len(s)
+
+    def token(j):
+        while j < n and s[j] == " ":
+            j += 1
+        if j >= n:
+            return None, j
+        if s[j] == "{":
+            d, k = 0, j
+            while k < n:
+                d += (s[k] == "{") - (s[k] == "}")
+                k += 1
+                if d == 0:
+                    break
+            return "{" + _brace_args(s[j + 1:k - 1]) + "}", k
+        if s[j] == "\\":
+            k = j + 1
+            while k < n and s[k].isalpha():
+                k += 1
+            if k == j + 1:
+                k += 1
+            return "{" + s[j:k] + "}", k
+        return "{" + s[j] + "}", j + 1
+
+    while i < n:
+        m = re.match(r"\\([a-zA-Z]+)", s[i:])
+        if m and m.group(1) in nargs:
+            out.append("\\" + m.group(1)); i += len(m.group(0))
+            if m.group(1) == "sqrt" and i < n and s[i] == "[":
+                k = s.index("]", i) + 1; out.append(s[i:k]); i = k
+            for _ in range(nargs[m.group(1)]):
+                t, i = token(i)
+                if t is None:
+                    break
+                out.append(t)
+        elif m:
+            out.append(m.group(0)); i += len(m.group(0))
+        else:
+            out.append(s[i]); i += 1
+    return "".join(out)
+
+
 def normalize_latex(s):
     """常见但 mathtext 不支持的写法 -> 等价写法。"""
     s = s.replace("\n", " ")
+    s = _brace_args(s)
     for _ in range(3):                                   # \boxed{...}（可嵌套一层）-> 内容
         s = re.sub(r"\\boxed\{((?:[^{}]|\{[^{}]*\})*)\}", r"\1", s)
     for pat, rep in _SIMPLE:

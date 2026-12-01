@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "penplot 排版文件（.penplot.json）",
+  "description": "手写写字机排版文件。单位 mm，y 向下，原点在纸左上角。缺省字段自动补默认值。详见 AGENTS.md。",
+  "type": "object",
+  "required": ["format", "mode"],
+  "properties": {
+    "format": {"const": "penplot"},
+    "version": {"const": 1},
+    "mode": {"enum": ["note", "table"]},
+    "template": {"type": ["string", "null"], "description": "模板 id；null = A4 白纸"},
+    "origin": {"type": ["array", "null"], "items": {"type": "number"}, "minItems": 2, "maxItems": 2,
+               "description": "定位点（机器原点）纸面坐标；null = 默认"},
+    "write": {"type": "object", "properties": {
+      "feed": {"type": "number", "maximum": 8000, "default": 8000},
+      "flip_y": {"type": "boolean", "default": false}}},
+    "style": {"type": "object", "properties": {
+      "size": {"type": "number", "default": 7.5},
+      "char_space": {"type": "number", "default": 0},
+      "math_scale": {"type": "number", "default": 0.72},
+      "deform": {"type": "object", "description": "每项为 [最小, 最大]",
+        "properties": {"size": {"$ref": "#/$defs/range"}, "spacing": {"$ref": "#/$defs/range"},
+                       "tilt": {"$ref": "#/$defs/range"}, "vstretch": {"$ref": "#/$defs/range"},
+                       "hstretch": {"$ref": "#/$defs/range"}}}}},
+    "note": {"type": "object", "properties": {
+      "text": {"type": "string", "description": "纯文本/Markdown，$行内$ 与 $$独立$$ 公式"},
+      "baseline_gap": {"type": "number", "default": 1.2},
+      "line_pad": {"type": "number", "default": 1.0},
+      "indent": {"type": "number", "default": 0},
+      "keep_blank": {"type": "boolean", "default": false},
+      "free": {"type": "object", "properties": {
+        "line_height": {"type": "number"}, "left": {"type": "number"}, "top": {"type": "number"},
+        "width": {"type": "number"}, "height": {"type": "number"}}}}},
+    "elements": {"type": "array", "items": {"$ref": "#/$defs/element"}}
+  },
+  "$defs": {
+    "range": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+    "element": {
+      "type": "object",
+      "required": ["type", "x", "y", "w", "h"],
+      "properties": {
+        "id": {"type": "string"},
+        "type": {"enum": ["text", "latex", "rect", "ellipse", "line", "arrow", "svg"]},
+        "x": {"type": "number"}, "y": {"type": "number"}, "w": {"type": "number"}, "h": {"type": "number"},
+        "rot": {"type": "number", "default": 0},
+        "jitter": {"type": "number", "default": 0.6},
+        "seed": {"type": "integer", "default": 1},
+        "text": {"type": "string"}, "size": {"type": "number"}, "lh": {"type": "number"},
+        "align": {"enum": ["left", "center", "right"]}, "char_space": {"type": "number"},
+        "latex": {"type": "string"},
+        "vb": {"$ref": "#/$defs/range4"},
+        "paths": {"type": "array", "items": {"type": "array", "items": {"type": "array", "items": {"type": "number"}}}}
+      }
+    },
+    "range4": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4}
+  }
+}

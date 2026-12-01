@@ -22,7 +22,8 @@
     <h2>笔记写入格式</h2>
     <div class="row"><label class="k">纸张模板</label><select id="tpl"></select><span class="hint" id="tplhint"></span></div>
     <textarea id="txt" placeholder="输入要写的文字。&#10;每个换行开始新的一行；行内公式写成 $x^2$，独立公式写成 $$...$$（会居中并按需要占多行）。"></textarea>
-    <div class="row"><button onclick="loadSample()">载入示例（迭代法）</button><button onclick="if(confirm('清空文字？')){$('txt').value='';save()}">清空</button></div>
+    <div class="row"><button onclick="loadSample()">载入示例（迭代法）</button><button onclick="if(confirm('清空文字？')){$('txt').value='';save()}">清空</button>
+      <span style="flex:1"></span><button onclick="importFile()" title="从电脑选择 .penplot.json 文件">📂 导入文件</button><button onclick="exportFile()" title="下载为 .penplot.json，可交给 AI 修改">⤓ 导出文件</button></div>
     <div class="row hint">可直接粘贴 AI 生成的 Markdown：$…$ / \(…\) 行内公式，$$…$$ / \[…\] 独立公式（aligned 多行会拆行），标题、粗体、列表等标记会自动去掉。默认连续空行合并；勾选“保留空行”则空行也占一行。</div>
 
     <h3>字</h3>
@@ -75,6 +76,7 @@
 <script src="/static/nav.js"></script>
 <script src="/static/deform.js"></script>
 <script src="/static/final.js"></script>
+<script src="/static/penfile.js"></script>
 <script>
 const $=id=>document.getElementById(id), val=id=>parseFloat($(id).value);
 let tpls=[],tpl=null,pages=[],pagesO=null;   // pagesO：生成预览时用的定位点
@@ -161,7 +163,26 @@ async function startWrite(){if(!pages.length)return alert('请先生成预览');
   if(stale()){const pg=$('page').value;await gen();$('page').value=pg}   // 定位点改过：按新原点重新生成
   if(!confirm('纸已放好、笔尖已对准定位点并锁定设原点？开始书写。'))return;NAV.post('/api/write',{page:+$('page').value})}
 NAV.on(s=>{const j=s.job;$('bar').style.width=(j.n?100*j.i/j.n:0)+'%';$('jobmsg').textContent=NAV.jobText(j)});
-init();
+// 统一文件格式 .penplot.json（mode=note）
+function toPenplot(){return {format:'penplot',version:1,mode:'note',template:tpl?tpl.id:null,origin:ORG[okey()]||null,
+  write:{feed:val('wf'),flip_y:$('fy').checked},
+  style:{size:val('size'),char_space:val('cs'),math_scale:val('ms'),deform:DF.get()},
+  note:{text:$('txt').value,baseline_gap:val('gap'),line_pad:val('pad'),indent:val('ind'),keep_blank:$('blank').checked,
+        free:{line_height:val('lh'),left:val('ml'),top:val('mt'),width:val('w'),height:val('h')}}}}
+function loadPenplot(d,name){
+  if(PENFILE.mode(d)!=='note'){if(confirm('这是表格模式的文件，切换到表格模式打开？'))PENFILE.handoff(name,d);return}
+  const st=d.style||{},n=d.note||{},fr=n.free||{},w=d.write||{};
+  const setv=(id,v)=>{if(v!=null)$(id).value=v};
+  setv('size',st.size);setv('cs',st.char_space);setv('ms',st.math_scale);if(st.deform)DF.set(st.deform);
+  $('txt').value=n.text||'';setv('gap',n.baseline_gap);setv('pad',n.line_pad);setv('ind',n.indent);$('blank').checked=!!n.keep_blank;
+  setv('lh',fr.line_height);setv('ml',fr.left);setv('mt',fr.top);setv('w',fr.width);setv('h',fr.height);
+  setv('wf',w.feed);$('fy').checked=!!w.flip_y;
+  const tid=d.template||'';if(tid&&![...$('tpl').options].some(o=>o.value===tid))alert('本机没有模板 '+tid+'，改用无模板');
+  $('tpl').value=[...$('tpl').options].some(o=>o.value===tid)?tid:'';setTpl();
+  setOrigin(d.origin||null);save()}
+async function importFile(){try{const f=await PENFILE.pick();loadPenplot(f.doc,f.name);$('gmsg').textContent='已导入 '+f.name}catch(e){}}
+function exportFile(){PENFILE.download('笔记_'+new Date().toISOString().slice(0,10),toPenplot())}
+init().then(()=>{if(new URLSearchParams(location.search).get('handoff')){const h=PENFILE.takeHandoff();if(h)loadPenplot(h.doc,h.name)}});
 </script>
 </body>
 </html>

@@ -23,5 +23,6 @@ function mountDeform(el, onChange) {
     d = JSON.parse(JSON.stringify(a === 'rec' ? DEFORM_DEFAULT : DEFORM_NONE)); render(); save();
   });
   function save() { try { localStorage.setItem('deform', JSON.stringify(d)); } catch (e) { } onChange && onChange(d); }
-  return { get: () => JSON.parse(JSON.stringify(d)) };
+  return { get: () => JSON.parse(JSON.stringify(d)),
+           set: v => { if (!v) return; d = { ...DEFORM_DEFAULT, ...JSON.parse(JSON.stringify(v)) }; render(); save(); } };
 }

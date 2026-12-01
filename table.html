@@ -56,6 +56,8 @@ aside textarea{width:100%;min-height:90px;resize:vertical}
   文档 <input id="docname" value="未命名" style="width:110px">
   <button onclick="saveDoc()">保存</button>
   <select id="docs" onchange="openDoc(this.value)"><option value="">打开…</option></select>
+  <button onclick="importFile()" title="从电脑选择 .penplot.json 文件">📂 导入文件</button>
+  <button onclick="exportFile()" title="下载为 .penplot.json，可发给别人或交给 AI 修改">⤓ 导出文件</button>
 </div>
 <div class="tools">
   <button onclick="add('text')">🅰 文本框</button>
@@ -113,6 +115,7 @@ aside textarea{width:100%;min-height:90px;resize:vertical}
 <script src="/static/nav.js"></script>
 <script src="/static/deform.js"></script>
 <script src="/static/final.js"></script>
+<script src="/static/penfile.js"></script>
 <script>
 // ------------------------------------------------------------ 状态
 const NS='http://www.w3.org/2000/svg';
@@ -412,9 +415,20 @@ async function loadTpls(){
 }
 $('tpl').onchange=()=>{snap();doc.template=$('tpl').value;delete doc.origin;tpl=tpls.find(t=>t.id===doc.template)||null;pv=null;draw();fit()};
 async function listDocs(){const d=(await (await fetch('/api/docs')).json()).docs;$('docs').innerHTML='<option value="">打开…</option>'+d.map(n=>`<option>${esc(n)}</option>`).join('')}
-async function saveDoc(){const r=await post('/api/doc_save',{name:$('docname').value,doc:{...doc,elements:doc.elements.map(e=>{const c={...e};delete c._anchorTL;return c})}});if(!r.ok)alert(r.error);else{listDocs();flash('已保存')}}
-async function openDoc(n){if(!n)return;const r=await (await fetch('/api/doc?name='+encodeURIComponent(n))).json();if(!r.ok)return alert(r.error);
-  snap();doc=r.doc;$('docname').value=n;sel=null;pv=null;afterLoad();fit();$('docs').value=''}
+// 统一文件格式 .penplot.json（mode=table）
+function toPenplot(){return {format:'penplot',version:1,mode:'table',template:doc.template||null,origin:doc.origin||null,
+  write:{feed:+($('wf')?$('wf').value:8000)||8000,flip_y:!!($('fy')&&$('fy').checked)},style:{deform:DF.get()},
+  elements:doc.elements.map(e=>{const c={...e};delete c._anchorTL;return c})}}
+function loadPenplot(d,name){
+  if(PENFILE.mode(d)==='note'){if(confirm('这是笔记模式的文件，切换到笔记模式打开？'))PENFILE.handoff(name,d);return}
+  snap();doc={template:d.template||'',elements:d.elements||[]};if(d.origin)doc.origin=d.origin;
+  if(d.style&&d.style.deform)DF.set(d.style.deform);
+  if(d.write&&$('wf')){if(d.write.feed)$('wf').value=d.write.feed;if($('fy'))$('fy').checked=!!d.write.flip_y}
+  if(name)$('docname').value=name;sel=null;pv=null;afterLoad();fit()}
+async function saveDoc(){const r=await post('/api/doc_save',{name:$('docname').value,doc:toPenplot()});if(!r.ok)alert(r.error);else{listDocs();flash('已保存')}}
+async function openDoc(n){if(!n)return;const r=await (await fetch('/api/doc?name='+encodeURIComponent(n))).json();$('docs').value='';if(!r.ok)return alert(r.error);loadPenplot(r.doc,n)}
+async function importFile(){try{const f=await PENFILE.pick();loadPenplot(f.doc,f.name);flash('已导入 '+f.name)}catch(e){}}
+function exportFile(){PENFILE.download($('docname').value,toPenplot())}
 function flash(t){$('gmsg').textContent=t;setTimeout(()=>{if($('gmsg').textContent===t)$('gmsg').textContent=''},2500)}
 
 // ------------------------------------------------------------ 书写
@@ -468,6 +482,7 @@ async function demo(){
   await loadTpls();listDocs();fit();props();
   const q=new URLSearchParams(location.search);
   if(q.get('doc'))openDoc(q.get('doc'));
+  if(q.get('handoff')){const h=PENFILE.takeHandoff();if(h)loadPenplot(h.doc,h.name)}
   if(q.get('demo')){await demo();if(q.get('pv'))setTimeout(genPreview,2500)}
 })();
 </script>

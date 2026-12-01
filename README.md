@@ -50,10 +50,29 @@ mkdir -p fonts && cp /path/to/你的字体.json fonts/font.json
 > **定位点约定**：默认的机器原点 = **第一条书写横线的最左端**；没有横线的纸在模板页上手动点选；不选模板时为纸的左上角（笔记模式自由排版为 (20, 20)）。
 > 笔记模式和表格模式都可以在预览/画布上**拖动红色十字**或输入 X/Y 自定义定位点（靠近默认点自动吸附，可一键恢复默认）；改定位点不会移动纸上的文字，只改变机器原点对应的位置。
 
+## 排版文件 `.penplot.json` 与 AI 协作
+
+笔记模式和表格模式共用一种文件格式 **`.penplot.json`**（说明见 [AGENTS.md](AGENTS.md)，JSON Schema 见 [docs/penplot.schema.json](docs/penplot.schema.json)）：
+
+- 网页里可以"⤓ 导出文件"保存到电脑，也可以"📂 导入文件"从电脑选择打开。导错了模式会自动跳转到对应页面。
+- 表格模式的"保存"也存成这个格式（放在 `layouts/`），旧版文档照样能打开。
+- 命令行 `penplot.py` 不启动控制台也能校验、统计、出成品预览图、生成 G-code，和网页的编译结果完全一致。
+
+**给 AI 用**：把仓库交给任意 coding agent，它会读 [AGENTS.md](AGENTS.md)，按你的要求生成 `.penplot.json`、出预览图迭代，再交给你导入、对点、书写。程序化排版的完整例子见 [`examples/build_cavity.py`](examples/build_cavity.py)：
+
+![AI 排版示例：共焦腔推导（表格模式，字间距 0.5）](docs/images/example_cavity.jpg)
+
+```bash
+.venv/bin/python penplot.py validate examples/共焦腔推导.penplot.json
+.venv/bin/python penplot.py info     examples/共焦腔推导.penplot.json
+.venv/bin/python penplot.py preview  examples/共焦腔推导.penplot.json -o out/预览.png
+```
+
 ## 文本与公式
 
 - 换行 = 新的一行；默认连续空行合并（可勾选“保留空行”）。
 - 行内公式 `$...$` / `\(...\)` 与文字基线对齐；独立公式 `$$...$$` / `\[...\]` 居中，太高时跨多行。
+- `\frac L2`、`\sqrt x` 这类省略花括号的写法自动补全。
 - `aligned`、`gather`、`cases` 等多行环境按 `\\` 拆成多行；`\dfrac`、`\boxed`、`\operatorname`、`\text{中文}` 等常见写法自动兼容。
 - Markdown 标题、粗体、斜体、列表、链接、代码标记自动去掉，可直接粘贴 AI 的回答。
 - 可调：字号、字间距、公式比例、字底离横线距离、行首留白、段首缩进。
@@ -124,6 +143,7 @@ G21 / G90，单位 mm、绝对坐标；Z5 = 落笔，Z0 = 抬笔；Y 轴向下�
 ## 目录结构
 
 ```
+penplot.py        排版文件格式 / 校验 / 编译 / 成品预览 / 命令行（AI 入口，见 AGENTS.md）
 console.py        本地 Web 服务 + 串口控制 + 书写任务（GRBL 流式发送、暂停/终止）
 plotter.py        字体加载、G-code 生成/解析/预览、命令行工具
 rich.py           图文混排排版器（文字 + LaTeX + Markdown 清理 + 字体变形），笔记模式与文本框共用
@@ -136,6 +156,8 @@ static/           公共导航、样式、字体变形面板、成品预览渲�
 templates/        纸张模板（参数 JSON；照片不随仓库发布）
 grbl_cmd.py       命令行给写字机发几条指令的小工具
 restart.sh        安全重启控制台（正在书写时拒绝重启）
+examples/         排版文件示例与程序化排版脚本
+AGENTS.md         给 AI 的操作手册（CLAUDE.md 为其软链接）
 ```
 
 本机运行时生成（不入库）：`fonts/`（手写字体）、`logs/`（操作日志）、`out/`（G-code、预览图、SVG）、`layouts/`（表格模式保存的版面）。
