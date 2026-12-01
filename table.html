@@ -102,8 +102,11 @@ aside textarea{width:100%;min-height:90px;resize:vertical}
     <div class="hint" id="gmsg"></div>
     <h3>字体变形（所有文本框）</h3>
     <div id="deform"></div>
-    <h3>定位</h3>
-    <div class="hint">机器原点 = 模板的定位点（红色十字）。笔记模板约定为第一条横线的最左端。写之前在控制台用“释放电机 → 对点 → 锁定并设为原点”把笔尖对到纸上的这个点。</div>
+    <h3>定位点（机器原点）</h3>
+    <div class="row"><label>X</label><input id="ox" type="number" step="0.5" onchange="setOrigin(+this.value,+$('oy').value,true)">
+      <label>Y</label><input id="oy" type="number" step="0.5" onchange="setOrigin(+$('ox').value,+this.value,true)"> mm</div>
+    <div class="row"><button onclick="setOrigin(...tplOrigin(),true)">恢复模板默认</button></div>
+    <div class="hint">可直接在画布上拖动红色十字（靠近模板默认点会吸附，⇧ 按整毫米）。模板默认 = 第一条横线最左端；无模板 = 纸左上角。<br>写之前用顶部“释放电机 → 把笔尖推到纸上这个点 → 锁定设原点”。</div>
   </aside>
 </main>
 
@@ -119,7 +122,8 @@ const cache={};            // id -> {key, strokes, meta}
 const pending={};          // id -> timer
 const $=id=>document.getElementById(id);
 const paper=()=>tpl?tpl.paper:[210,297];
-const origin=()=>tpl?tpl.origin:[0,0];
+const tplOrigin=()=>tpl?tpl.origin:[0,0];
+const origin=()=>doc.origin||tplOrigin();   // 文档可覆盖模板定位点
 const uid=()=>Math.random().toString(36).slice(2,9);
 async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)});return r.json()}
 
@@ -203,11 +207,18 @@ function draw(){
   }
   if(pv){const g=el('g',{class:'pv'},svg);for(const s of pv)el('polyline',{points:s.map(p=>p.join(',')).join(' '),'stroke-width':0.4},g)}
   const [ox,oy]=origin(),r=5;
-  const og=el('g',{stroke:'#dc2626','stroke-width':0.45,'pointer-events':'none'},svg);
-  el('line',{x1:ox-r,y1:oy,x2:ox+r,y2:oy},og);el('line',{x1:ox,y1:oy-r,x2:ox,y2:oy+r},og);
-  el('circle',{cx:ox,cy:oy,r:1.5,fill:'none'},og);
-  const t=el('text',{x:ox+2,y:oy-2,'font-size':3,fill:'#dc2626',stroke:'none'},og);t.textContent='定位点';
+  const og=el('g',{stroke:'#dc2626','stroke-width':0.45,'data-origin':1,style:'cursor:move'},svg);
+  el('circle',{cx:ox,cy:oy,r:Math.max(4,14/zoom),fill:'rgba(220,38,38,.06)',stroke:'none','data-origin':1},og);   // 拖动热区
+  el('line',{x1:ox-r,y1:oy,x2:ox+r,y2:oy,'data-origin':1},og);el('line',{x1:ox,y1:oy-r,x2:ox,y2:oy+r,'data-origin':1},og);
+  el('circle',{cx:ox,cy:oy,r:1.5,fill:'none','data-origin':1},og);
+  const t=el('text',{x:ox+2,y:oy-2,'font-size':3,fill:'#dc2626',stroke:'none','pointer-events':'none'},og);
+  t.textContent=`定位点 (${(+ox).toFixed(1)}, ${(+oy).toFixed(1)})${doc.origin?' · 已自定义':''}`;
+  if(document.activeElement!==$('ox'))$('ox').value=(+ox).toFixed(1);
+  if(document.activeElement!==$('oy'))$('oy').value=(+oy).toFixed(1);
 }
+function setOrigin(x,y,record){if(record)snap();const [tx,ty]=tplOrigin();
+  doc.origin=(Math.abs(x-tx)<0.05&&Math.abs(y-ty)<0.05)?undefined:[+(+x).toFixed(2),+(+y).toFixed(2)];
+  if(!doc.origin)delete doc.origin;pv=null;draw();autosave()}
 function selection(g,e){
   const hs=7/zoom;
   el('rect',{class:'selrect',x:0,y:0,width:e.w,height:e.h,'stroke-width':1/zoom*1.2},g);
@@ -225,6 +236,9 @@ let drag=null;
 $('cv').addEventListener('pointerdown',ev=>{
   if(!$('edit').hidden)commitEdit();
   const h=ev.target.dataset&&ev.target.dataset.h;
+  if(ev.target.closest('[data-origin]')){                 // 拖动定位点
+    drag={mode:'origin',p0:mm(ev),o0:origin().slice(),moved:false};
+    $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();return}
   const g=ev.target.closest('g.el');
   if(!g){sel=null;draw();props();return}
   const e=doc.elements.find(z=>z.id===g.dataset.id);
@@ -234,7 +248,13 @@ $('cv').addEventListener('pointerdown',ev=>{
   $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();
 });
 $('cv').addEventListener('pointermove',ev=>{
-  if(!drag)return;const e=cur();if(!e)return;const p=mm(ev),o=drag.e0;
+  if(!drag)return;
+  if(drag.mode==='origin'){const p=mm(ev);let x=drag.o0[0]+p.x-drag.p0.x,y=drag.o0[1]+p.y-drag.p0.y;
+    if(!drag.moved){if(Math.hypot(p.x-drag.p0.x,p.y-drag.p0.y)<0.3)return;drag.moved=true;snap()}
+    const [tx,ty]=tplOrigin();if(Math.hypot(x-tx,y-ty)<2){x=tx;y=ty}        // 靠近模板默认点时吸附
+    if(ev.shiftKey){x=Math.round(x);y=Math.round(y)}
+    setOrigin(x,y,false);return}
+  const e=cur();if(!e)return;const p=mm(ev),o=drag.e0;
   const dx=p.x-drag.p0.x,dy=p.y-drag.p0.y;
   if(!drag.moved){if(Math.hypot(dx,dy)<0.3)return;drag.moved=true;hist.push(JSON.stringify({...doc,elements:doc.elements.map(z=>z.id===e.id?o:z)}));fut=[]}
   if(drag.mode==='move'){e.x=+(o.x+dx).toFixed(2);e.y=+(o.y+dy).toFixed(2)}
@@ -390,7 +410,7 @@ async function loadTpls(){
   $('tpl').innerHTML='<option value="">无模板（A4 空白，原点=左上角）</option>'+tpls.map(t=>`<option value="${t.id}">${t.name}（${t.paper[0]}×${t.paper[1]}）</option>`).join('');
   $('tpl').value=doc.template||'';tpl=tpls.find(t=>t.id===doc.template)||null;
 }
-$('tpl').onchange=()=>{snap();doc.template=$('tpl').value;tpl=tpls.find(t=>t.id===doc.template)||null;pv=null;draw();fit()};
+$('tpl').onchange=()=>{snap();doc.template=$('tpl').value;delete doc.origin;tpl=tpls.find(t=>t.id===doc.template)||null;pv=null;draw();fit()};
 async function listDocs(){const d=(await (await fetch('/api/docs')).json()).docs;$('docs').innerHTML='<option value="">打开…</option>'+d.map(n=>`<option>${esc(n)}</option>`).join('')}
 async function saveDoc(){const r=await post('/api/doc_save',{name:$('docname').value,doc:{...doc,elements:doc.elements.map(e=>{const c={...e};delete c._anchorTL;return c})}});if(!r.ok)alert(r.error);else{listDocs();flash('已保存')}}
 async function openDoc(n){if(!n)return;const r=await (await fetch('/api/doc?name='+encodeURIComponent(n))).json();if(!r.ok)return alert(r.error);
@@ -401,7 +421,7 @@ function flash(t){$('gmsg').textContent=t;setTimeout(()=>{if($('gmsg').textConte
 async function genPreview(){
   $('gmsg').textContent='生成中…';
   const els=doc.elements.map(e=>e.type==='text'?{...e,deform:DF.get()}:e);
-  const r=await post('/api/gen_table',{template:doc.template,elements:els,write_feed:+$('wf').value,flip_y:$('fy').checked});
+  const r=await post('/api/gen_table',{template:doc.template,origin:origin(),elements:els,write_feed:+$('wf').value,flip_y:$('fy').checked});
   if(!r.ok){$('gmsg').innerHTML=`<span class="err">${esc(r.error)}</span>`;return false}
   pv=r.pages[0].strokes;draw();
   $('gmsg').textContent=`已生成 ${r.pages[0].file}：${pv.length} 笔，${r.pages[0].lines} 行 G-code。红色为将要书写的路径。`;return true}

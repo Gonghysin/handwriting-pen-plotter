@@ -45,8 +45,11 @@
       <div class="row"><label class="k">行距</label><input id="lh" type="number" value="10" step="0.5"> mm
         <label class="k">书写区</label>宽 <input id="w" type="number" value="170"> 高 <input id="h" type="number" value="257"> mm</div>
       <div class="row"><label class="k">边距</label>左 <input id="ml" type="number" value="20"> 上 <input id="mt" type="number" value="20"> mm</div>
-      <div class="row"><label class="k">定位点</label>X <input id="ax" type="number" value="20" step="0.5"> Y <input id="ay" type="number" value="20" step="0.5"> mm <span class="hint">可在预览上点击</span></div>
     </div>
+    <h3>定位点（机器原点）</h3>
+    <div class="row"><label class="k">X</label><input id="ox" type="number" step="0.5"> <label class="k" style="min-width:auto">Y</label><input id="oy" type="number" step="0.5"> mm
+      <button onclick="setOrigin(null)">恢复默认</button><span class="hint" id="ohint"></span></div>
+    <div class="hint">在右侧预览上拖动红色十字或点击任意位置即可移动（靠近默认点会吸附）。默认：有模板 = 第一条横线最左端；无模板 = 纸面 (20, 20)。</div>
 
     <h3>书写</h3>
     <div class="row"><label class="k">速度 F</label><input id="wf" type="number" value="8000" step="250"><label><input type="checkbox" id="fy"> Y 轴反向</label></div>
@@ -74,7 +77,25 @@
 <script src="/static/final.js"></script>
 <script>
 const $=id=>document.getElementById(id), val=id=>parseFloat($(id).value);
-let tpls=[],tpl=null,pages=[];
+let tpls=[],tpl=null,pages=[],pagesO=null;   // pagesO：生成预览时用的定位点
+// 自定义定位点：按模板分别记住；null = 默认
+let ORG={};try{ORG=JSON.parse(localStorage.getItem('note_origin')||'{}')}catch(e){}
+const okey=()=>tpl?tpl.id:'_free';
+const defOrigin=()=>tpl?tpl.origin:[20,20];
+const origin=()=>ORG[okey()]||defOrigin();
+function setOrigin(o,keepPages){
+  const d=defOrigin();
+  if(o&&Math.hypot(o[0]-d[0],o[1]-d[1])<0.05)o=null;
+  if(o)ORG[okey()]=[+(+o[0]).toFixed(2),+(+o[1]).toFixed(2)];else delete ORG[okey()];
+  try{localStorage.setItem('note_origin',JSON.stringify(ORG))}catch(e){}
+  syncO();draw(+$('page').value||0)}
+const stale=()=>pages.length&&pagesO&&(pagesO[0]!==origin()[0]||pagesO[1]!==origin()[1]);
+function syncO(){const [x,y]=origin();
+  if(document.activeElement!==$('ox'))$('ox').value=(+x).toFixed(1);
+  if(document.activeElement!==$('oy'))$('oy').value=(+y).toFixed(1);
+  $('ohint').textContent=ORG[okey()]?'（已自定义）':'（默认）'}
+$('ox').addEventListener('change',()=>setOrigin([val('ox'),val('oy')]));
+$('oy').addEventListener('change',()=>setOrigin([val('ox'),val('oy')]));
 const DF=mountDeform($('deform'));
 function save(){try{localStorage.setItem('note_v2',JSON.stringify({txt:$('txt').value,tpl:$('tpl').value,size:$('size').value,ms:$('ms').value,gap:$('gap').value,cs:$('cs').value}))}catch(e){}}
 function restore(){try{const s=JSON.parse(localStorage.getItem('note_v2')||'null');if(!s)return null;$('txt').value=s.txt||'';for(const k of ['size','ms','gap','cs'])if(s[k]!=null&&s[k]!=='')$(k).value=s[k];return s.tpl}catch(e){return null}}
@@ -92,42 +113,52 @@ async function init(){
 function setTpl(){tpl=tpls.find(t=>t.id===$('tpl').value)||null;save();
   $('freeOpts').style.display=tpl?'none':'';$('tplOpts').style.display=tpl?'':'none';
   $('tplhint').textContent=tpl?`${tpl.paper[0]}×${tpl.paper[1]}mm · 行距 ${(tpl.rows[1]-tpl.rows[0]).toFixed(1)} · 每行 ${tpl.line_length}mm`:'';
-  $('pvhint').textContent=tpl?'红色十字 = 第一条横线最左端 = 机器原点。写之前先在顶部“释放电机 → 对点 → 锁定设原点”。':'红色十字是定位点（机器原点），虚线框是书写区；点击预览可移动定位点。';
+  $('pvhint').textContent='红色十字 = 定位点（机器原点），可拖动。写之前在顶部“释放电机 → 把笔尖推到纸上这个点 → 锁定设原点”。'+(tpl?'':'虚线框是书写区。');
+  syncO();
   const [W,H]=tpl?tpl.paper:[210,297];$('pv').setAttribute('viewBox',`-5 -5 ${W+10} ${H+10}`);
-  pages=[];$('page').innerHTML='';draw(0)}
+  pages=[];pagesO=null;$('page').innerHTML='';draw(0)}
 $('tpl').onchange=setTpl;
 async function gen(){
   const b={text:$('txt').value,size:val('size'),math_scale:val('ms'),jitter:0.6,char_space:val('cs'),deform:DF.get(),indent:val('ind'),keep_blank:$('blank').checked,
     write_feed:val('wf'),flip_y:$('fy').checked,template:tpl?tpl.id:'',baseline_gap:val('gap'),line_pad:val('pad'),
-    line_height:val('lh'),width:val('w'),height:val('h'),margin_left:val('ml')-val('ax'),margin_top:val('mt')-val('ay')};
+    line_height:val('lh'),width:val('w'),height:val('h'),margin_left:val('ml')-origin()[0],margin_top:val('mt')-origin()[1],origin:origin()};
   $('gmsg').textContent='生成中…';document.body.classList.add('busy');
-  try{const j=await NAV.post('/api/gen',b);if(j.ok){pages=j.pages;
+  try{const j=await NAV.post('/api/gen',b);if(j.ok){pages=j.pages;pagesO=origin().slice();
     $('page').innerHTML=pages.map((p,i)=>`<option value="${i}">第 ${i+1} 页（${p.strokes.length} 笔）</option>`).join('');draw(0);
     $('gmsg').textContent=`共 ${pages.length} 页。`}else $('gmsg').textContent=''}
   finally{document.body.classList.remove('busy')}}
 $('page').onchange=e=>draw(+e.target.value);
 function draw(i){
   const p=pages[i];let s,ax,ay;
-  if(tpl){[ax,ay]=tpl.origin;const [W,H]=tpl.paper;
+  [ax,ay]=origin();
+  if(tpl){const [W,H]=tpl.paper,[tx,ty]=tpl.origin;
     s=`<image href="/templates/${tpl.image}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none"/>`;
-    tpl.rows.forEach((r,k)=>s+=`<text x="${ax-1.5}" y="${ay+r-0.6}" font-size="2.6" text-anchor="end" fill="#999">${k+1}</text>`)}
-  else{ax=val('ax');ay=val('ay');
+    tpl.rows.forEach((r,k)=>s+=`<text x="${tx-1.5}" y="${ty+r-0.6}" font-size="2.6" text-anchor="end" fill="#999">${k+1}</text>`)}
+  else{
     s=`<rect x="0" y="0" width="210" height="297" fill="#fff" stroke="#ccc" stroke-width=".5"/>`+
       `<rect x="${val('ml')}" y="${val('mt')}" width="${val('w')}" height="${val('h')}" fill="none" stroke="#aaa" stroke-dasharray="2 2" stroke-width=".3"/>`}
-  if(p)for(const st of p.strokes)s+=`<polyline points="${st.map(q=>(q[0]+ax)+','+(q[1]+ay)).join(' ')}"/>`;
-  s+=`<g stroke="#dc2626" stroke-width=".5"><line x1="${ax-6}" y1="${ay}" x2="${ax+6}" y2="${ay}"/><line x1="${ax}" y1="${ay-6}" x2="${ax}" y2="${ay+6}"/></g><circle cx="${ax}" cy="${ay}" r="1.6" fill="none" stroke="#dc2626" stroke-width=".4"/>`;
+  const [px,py]=pagesO||[ax,ay];      // 笔迹在纸上的位置不随定位点移动
+  if(p)for(const st of p.strokes)s+=`<polyline points="${st.map(q=>(q[0]+px)+','+(q[1]+py)).join(' ')}"/>`;
+  s+=`<g stroke="#dc2626" stroke-width=".5" style="cursor:move"><circle cx="${ax}" cy="${ay}" r="6" fill="rgba(220,38,38,.07)" stroke="none"/><line x1="${ax-6}" y1="${ay}" x2="${ax+6}" y2="${ay}"/><line x1="${ax}" y1="${ay-6}" x2="${ax}" y2="${ay+6}"/><circle cx="${ax}" cy="${ay}" r="1.6" fill="none" stroke-width=".4"/></g>`+
+     `<text x="${ax+2.5}" y="${ay-2.5}" font-size="3.2" fill="#dc2626">定位点 (${(+ax).toFixed(1)}, ${(+ay).toFixed(1)})</text>`;
   $('pv').innerHTML=s}
-$('pv').addEventListener('click',e=>{if(tpl)return;const svg=e.currentTarget,pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;
-  const q=pt.matrixTransform(svg.getScreenCTM().inverse());$('ax').value=Math.round(q.x*2)/2;$('ay').value=Math.round(q.y*2)/2;pages=[];$('page').innerHTML='';draw(0)});
-['ml','mt','w','h','ax','ay'].forEach(id=>$(id).addEventListener('input',()=>{pages=[];$('page').innerHTML='';draw(0)}));
+// 预览上拖动 / 点击设置定位点（靠近默认点 2mm 内吸附）
+function pvmm(e){const svg=$('pv'),pt=svg.createSVGPoint();pt.x=e.clientX;pt.y=e.clientY;return pt.matrixTransform(svg.getScreenCTM().inverse())}
+function snapO(q){const d=defOrigin();return Math.hypot(q.x-d[0],q.y-d[1])<2?d.slice():[Math.round(q.x*10)/10,Math.round(q.y*10)/10]}
+let odrag=false;
+$('pv').addEventListener('pointerdown',e=>{odrag=true;$('pv').setPointerCapture(e.pointerId);setOrigin(snapO(pvmm(e)),true)});
+$('pv').addEventListener('pointermove',e=>{if(odrag)setOrigin(snapO(pvmm(e)),true)});
+$('pv').addEventListener('pointerup',e=>{if(odrag){odrag=false;setOrigin(snapO(pvmm(e)))}});
+['ml','mt','w','h'].forEach(id=>$(id).addEventListener('input',()=>{pages=[];pagesO=null;$('page').innerHTML='';draw(0)}));
 async function finalPreview(){
-  if(!pages.length)await gen(); if(!pages.length)return;
+  if(!pages.length||stale())await gen(); if(!pages.length)return;
   const i=+$('page').value||0,p=pages[i];
-  const [ax,ay]=tpl?tpl.origin:[val('ax'),val('ay')];
+  const [ax,ay]=pagesO;
   FINAL.show({paper:tpl?tpl.paper:[210,297],image:tpl?'/templates/'+tpl.image:null,
     strokes:p.strokes.map(s=>s.map(([x,y])=>[x+ax,y+ay])),name:`笔记成品_第${i+1}页`});
 }
 async function startWrite(){if(!pages.length)return alert('请先生成预览');
+  if(stale()){const pg=$('page').value;await gen();$('page').value=pg}   // 定位点改过：按新原点重新生成
   if(!confirm('纸已放好、笔尖已对准定位点并锁定设原点？开始书写。'))return;NAV.post('/api/write',{page:+$('page').value})}
 NAV.on(s=>{const j=s.job;$('bar').style.width=(j.n?100*j.i/j.n:0)+'%';$('jobmsg').textContent=j.file?`${j.msg}${j.paused?'（已暂停）':''} ${j.i}/${j.n}`:''});
 init();

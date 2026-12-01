@@ -210,7 +210,10 @@ def gen_text(p):
         pad = float(p.get("line_pad", 1.0))
         a.rows = t["rows"]
         a.baseline_gap = float(p.get("baseline_gap", 1.2))
-        a.margin_left, a.margin_top = pad, 0.0
+        # 默认定位点 = 第一条横线最左端；可自定义：坐标相对自定义原点（字仍落在横线上）
+        ox, oy = p.get("origin") or t["origin"]
+        a.margin_left = pad + (t["origin"][0] - float(ox))
+        a.margin_top = t["origin"][1] - float(oy)
         a.width = t["line_length"] - 2 * pad
     pages = rich.layout_rich(p.get("text", ""), font(), a)
     out = HERE / "out"; out.mkdir(exist_ok=True)
@@ -233,7 +236,7 @@ def gen_table(p):
     """表格模式：模板 + 元素 -> G-code（原点 = 模板定位点）。"""
     from types import SimpleNamespace as NS
     t = templates_lib.load(p["template"]) if p.get("template") else {"origin": [0, 0], "paper": [210, 297]}
-    ox, oy = t["origin"]
+    ox, oy = p.get("origin") or t["origin"]          # 表格模式可自定义定位点
     els = sorted(p.get("elements", []), key=lambda e: (round(float(e["y"]) / 4), float(e["x"])))
     paper_strokes = []
     for el in els:
@@ -248,7 +251,7 @@ def gen_table(p):
     g = out / f"table_{datetime.datetime.now():%Y%m%d_%H%M%S}.gcode"
     g.write_text(plotter.to_gcode(machine, a), encoding="utf-8")
     PAGES.clear(); PAGES.append((g, machine))
-    log("书写", f"表格模式生成 {g.name}：{len(els)} 个元素，{len(machine)} 笔，模板 {p.get('template') or '无'}")
+    log("书写", f"表格模式生成 {g.name}：{len(els)} 个元素，{len(machine)} 笔，模板 {p.get('template') or '无'}，定位点 ({ox:.1f}, {oy:.1f})")
     return [{"file": g.name, "strokes": [[[round(x, 2), round(y, 2)] for x, y in s] for s in paper_strokes],
              "lines": len(g.read_text().splitlines())}]
 
