@@ -436,7 +436,7 @@ async function startWrite(){
 }
 setInterval(async()=>{try{const s=await (await fetch('/api/state')).json(),j=s.job;
   $('bar').style.width=(j.n?100*j.i/j.n:0)+'%';
-  $('jobmsg').textContent=(s.connected?'已连接':'未连接')+(j.file?` · ${j.msg}${j.paused?'（已暂停）':''} ${j.i}/${j.n}`:'');}catch(e){}},800);
+  $('jobmsg').textContent=(s.connected?'已连接':'未连接')+(j.file?' · '+NAV.jobText(j):'');}catch(e){}},800);
 
 // ------------------------------------------------------------ 缩放
 function zoomBy(k){zoom=Math.min(12,Math.max(1,zoom*k));draw()}

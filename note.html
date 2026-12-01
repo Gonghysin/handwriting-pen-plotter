@@ -160,7 +160,7 @@ async function finalPreview(){
 async function startWrite(){if(!pages.length)return alert('请先生成预览');
   if(stale()){const pg=$('page').value;await gen();$('page').value=pg}   // 定位点改过：按新原点重新生成
   if(!confirm('纸已放好、笔尖已对准定位点并锁定设原点？开始书写。'))return;NAV.post('/api/write',{page:+$('page').value})}
-NAV.on(s=>{const j=s.job;$('bar').style.width=(j.n?100*j.i/j.n:0)+'%';$('jobmsg').textContent=j.file?`${j.msg}${j.paused?'（已暂停）':''} ${j.i}/${j.n}`:''});
+NAV.on(s=>{const j=s.job;$('bar').style.width=(j.n?100*j.i/j.n:0)+'%';$('jobmsg').textContent=NAV.jobText(j)});
 init();
 </script>
 </body>

@@ -4,7 +4,7 @@
 运行：.venv/bin/python console.py      然后浏览器打开 http://127.0.0.1:8765
 日志：logs/操作日志_YYYYMMDD.log（每条操作、发出的指令、机器回复）
 """
-import glob, json, queue, threading, time, datetime, sys
+import glob, json, math, queue, re, threading, time, datetime, sys
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 import serial
@@ -256,8 +256,55 @@ def gen_table(p):
              "lines": len(g.read_text().splitlines())}]
 
 
+JOB_FILE = HERE / "logs" / "job_state.json"      # 断点：书写进度实时落盘，服务重启也能续写
+RESUME_BACK = 30                                 # 已确认行再往回退的行数（GRBL 规划缓冲里可能还没执行）
+
+
+def job_save(status):
+    try:
+        JOB_FILE.write_text(json.dumps({"file": JOB.get("file"), "i": JOB.get("i", 0), "n": JOB.get("n", 0),
+                                        "status": status, "time": time.time()}, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def job_load():
+    try:
+        d = json.loads(JOB_FILE.read_text(encoding="utf-8"))
+        return d if (HERE / "out" / d["file"]).is_file() else None
+    except Exception:
+        return None
+
+
+def resume_info():
+    d = job_load()
+    if not d or d.get("status") in ("done", None) or JOB["running"] or not d.get("n"):
+        return None
+    return {"file": d["file"], "i": d["i"], "n": d["n"], "pct": round(100 * d["i"] / d["n"], 1), "status": d["status"]}
+
+
+def estimate(lines):
+    """逐行估算书写耗时（秒，累计）：路程 / 速度 + 每段固定开销（加减速）。实际值会在书写中用真实用时校准。"""
+    x = y = z = 0.0; f = 3000.0; cum = []; t = 0.0
+    vmax = 8000.0
+    for l in lines:
+        u = l.upper()
+        mx = re.search(r"X(-?[\d.]+)", u); my = re.search(r"Y(-?[\d.]+)", u)
+        mz = re.search(r"Z(-?[\d.]+)", u); mf = re.search(r"F([\d.]+)", u)
+        if mf:
+            f = float(mf.group(1))
+        nx = float(mx.group(1)) if mx else x; ny = float(my.group(1)) if my else y; nz = float(mz.group(1)) if mz else z
+        d = math.hypot(nx - x, ny - y, nz - z)
+        if d:
+            v = vmax if u.startswith("G0") else min(f, vmax)
+            t += d / (v / 60) + 0.025
+        x, y, z = nx, ny, nz
+        cum.append(t)
+    return cum
+
+
 def halt(go_home, why):
-    """停止书写：进给保持 → 等减速停稳（不丢坐标）→ 软复位清空缓冲 → 抬笔（→ 回原点）→ 清空进度。"""
+    """停止书写：进给保持 → 等减速停稳（不丢坐标）→ 软复位清空缓冲 → 抬笔（→ 回原点）。断点保留，可续写。"""
     JOB["stop"] = True
     if not M.ser:
         raise RuntimeError("未连接")
@@ -281,14 +328,24 @@ def halt(go_home, why):
     except Exception as e:
         log("错误", f"{why}后抬笔/回原点失败: {e}")
     JOB.update(running=False, paused=False, stop=False, i=0, n=0, file="", msg="")
-    log("书写", f"{why}完成：已抬笔{'并回到原点' if go_home else ''}，进度已清空")
+    r = resume_info()
+    log("书写", f"{why}完成：已抬笔{'并回到原点' if go_home else ''}" + (f"；断点已保存（{r['pct']}%），可“断点续写”" if r else ""))
 
 
-def run_job(path):
+def run_job(path, start=0):
     lines = [l.split(";")[0].strip() for l in path.read_text(encoding="utf-8").splitlines()]
     lines = [l for l in lines if l]
-    JOB.update(running=True, paused=False, stop=False, i=0, n=len(lines), file=path.name, msg="书写中", t0=time.time())
-    log("书写", f"开始 {path.name}（{len(lines)} 行）")
+    cum = estimate(lines)
+    JOB.update(running=True, paused=False, stop=False, i=start, n=len(lines), file=path.name, msg="书写中",
+               t0=time.time(), paused_total=0.0, pause_t=None, cum=cum, start=start)
+    job_save("running")
+    if start:
+        log("书写", f"断点续写 {path.name}：从第 {start + 1}/{len(lines)} 行（笔画开头）继续")
+        send_lines = ["G21", "G90", f"G1 Z{CFG['pen_up']:.3f} F{CFG['z_feed']}"] + lines[start:]
+    else:
+        log("书写", f"开始 {path.name}（{len(lines)} 行，预计 {cum[-1] / 60:.1f} 分钟）")
+        send_lines = lines
+    offset = start - (3 if start else 0)             # send_lines 下标 -> 原文件行号
     # 字符计数流式发送：让 GRBL 的 128 字节接收缓冲区始终装着后续指令，
     # 规划器能前瞻，线段之间不停顿、笔画之间不空等。
     RX = 120
@@ -299,10 +356,10 @@ def run_job(path):
             inflight = []           # 已发出未确认的 (行号, 长度, 内容)
             sent = 0
             bad = False
-            while (sent < len(lines) or inflight) and not JOB["stop"] and not bad:
-                # 尽量多塞
-                while sent < len(lines) and sum(n for _, n, _ in inflight) + len(lines[sent]) + 1 <= RX:
-                    l = lines[sent]
+            last_save = time.time()
+            while (sent < len(send_lines) or inflight) and not JOB["stop"] and not bad:
+                while sent < len(send_lines) and sum(n for _, n, _ in inflight) + len(send_lines[sent]) + 1 <= RX:
+                    l = send_lines[sent]
                     M.ser.write((l + "\n").encode())
                     sent += 1
                     inflight.append((sent, len(l) + 1, l))
@@ -316,13 +373,42 @@ def run_job(path):
                     log("书写", f"机器报警 {r}"); bad = True; break
                 k, _, l = inflight.pop(0)
                 if r.startswith("error"):
-                    log("书写", f"第 {k} 行 {l} -> {r}")
-                JOB["i"] = k
-        JOB["msg"] = "已停止" if JOB["stop"] else ("完成" if JOB["i"] == JOB["n"] else "中断")
+                    log("书写", f"第 {k + offset} 行 {l} -> {r}")
+                JOB["i"] = max(start, k + offset)
+                if time.time() - last_save > 0.5:
+                    job_save("running"); last_save = time.time()
+        done = JOB["i"] >= JOB["n"] and not JOB["stop"] and not bad
+        JOB["msg"] = "完成" if done else ("已停止" if JOB["stop"] else "中断")
+        job_save("done" if done else "interrupted")
     except Exception as e:
         JOB["msg"] = f"出错: {e}"
+        job_save("interrupted")
     log("书写", f"{JOB['msg']} {path.name} {JOB['i']}/{JOB['n']}，用时 {(time.time()-JOB['t0'])/60:.1f} 分")
     JOB["running"] = False
+
+
+def resume_start_line(lines, i):
+    """断点行 i（已确认）往回退 RESUME_BACK 行，再退到所在笔画开头（抬笔后的 G0 空走行）。"""
+    k = max(0, i - RESUME_BACK)
+    while k > 0 and not lines[k].upper().startswith("G0"):
+        k -= 1
+    return k
+
+
+def job_progress():
+    j = {k: JOB.get(k) for k in ("running", "paused", "i", "n", "file", "msg")}
+    if JOB.get("running") and JOB.get("cum"):
+        cum, i, st = JOB["cum"], JOB["i"], JOB.get("start", 0)
+        now = time.time()
+        paused = JOB.get("paused_total", 0.0) + ((now - JOB["pause_t"]) if JOB.get("pause_t") else 0.0)
+        elapsed = now - JOB["t0"] - paused
+        est_done = cum[min(i, len(cum)) - 1] - (cum[st - 1] if st else 0.0) if i else 0.0
+        factor = elapsed / est_done if est_done > 8 else 1.15        # 用实际用时校准估计
+        factor = min(max(factor, 0.5), 4.0)
+        j["elapsed"] = round(elapsed)
+        j["eta"] = round(max(0.0, (cum[-1] - (cum[i - 1] if i else 0.0)) * factor))
+    j["resume"] = resume_info()
+    return j
 
 
 def handle_action(a):
@@ -423,7 +509,7 @@ class H(BaseHTTPRequestHandler):
             self._json({"connected": bool(M.ser), "port": M.port, "ports": M.ports(),
                         "status": M.status, "raw": M.raw_status, "pos": M.pos(),
                         "cfg": CFG, "logs": logs,
-                        "job": {k: JOB[k] for k in ("running", "paused", "i", "n", "file", "msg")}})
+                        "job": job_progress()})
         else:
             self.send_error(404)
 
@@ -508,9 +594,31 @@ class H(BaseHTTPRequestHandler):
                 threading.Thread(target=run_job, args=(PAGES[idx][0],), daemon=True).start()
                 return self._json({"ok": True})
             if self.path == "/api/pause":
-                M.realtime(b"!", "书写暂停 !"); JOB["paused"] = True; return self._json({"ok": True})
+                M.realtime(b"!", "书写暂停 !"); JOB["paused"] = True
+                if not JOB.get("pause_t"):
+                    JOB["pause_t"] = time.time()
+                return self._json({"ok": True})
             if self.path == "/api/resume":
-                M.realtime(b"~", "书写继续 ~"); JOB["paused"] = False; return self._json({"ok": True})
+                M.realtime(b"~", "书写继续 ~"); JOB["paused"] = False
+                if JOB.get("pause_t"):
+                    JOB["paused_total"] = JOB.get("paused_total", 0.0) + time.time() - JOB["pause_t"]; JOB["pause_t"] = None
+                return self._json({"ok": True})
+            if self.path == "/api/resume_job":
+                if JOB["running"]:
+                    raise RuntimeError("已有书写任务在进行")
+                if not M.ser:
+                    raise RuntimeError("未连接")
+                r = resume_info()
+                if not r:
+                    raise RuntimeError("没有可续写的断点")
+                path = HERE / "out" / r["file"]
+                lines = [l.split(";")[0].strip() for l in path.read_text(encoding="utf-8").splitlines()]
+                lines = [l for l in lines if l]
+                k = resume_start_line(lines, int(a.get("line") or r["i"]))
+                threading.Thread(target=run_job, args=(path, k), daemon=True).start()
+                return self._json({"ok": True, "from": k + 1, "n": len(lines)})
+            if self.path == "/api/discard_resume":
+                job_save("done"); log("书写", "已放弃断点"); return self._json({"ok": True})
             if self.path == "/api/stop":
                 halt(go_home=False, why="急停")
                 return self._json({"ok": True})
@@ -532,5 +640,17 @@ if __name__ == "__main__":
         M.connect()
     except Exception as e:
         log("提示", f"启动时未连接: {e}")
+    d = job_load()
+    if d and d.get("status") == "running":           # 上次书写被意外打断（服务退出/重启）
+        job_save_status = dict(d); JOB.update(file=d["file"], i=d["i"], n=d["n"])
+        job_save("interrupted"); JOB.update(file="", i=0, n=0)
+        log("书写", f"检测到上次书写被打断：{d['file']} {d['i']}/{d['n']}，已保存断点，可“断点续写”")
+        if M.ser:
+            try:
+                time.sleep(0.5)
+                M.send(["G90", f"G1 Z{CFG['pen_up']:.3f} F{CFG['z_feed']}"], timeout=120)   # 等缓冲写完后抬笔
+                log("书写", "已抬笔")
+            except Exception as e:
+                log("错误", f"抬笔失败: {e}")
     log("启动", f"控制台 http://{HOST}:{PORT}")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()
