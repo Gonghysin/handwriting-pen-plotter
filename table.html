@@ -134,7 +134,7 @@ async function post(u,b){const r=await fetch(u,{method:'POST',headers:{'Content-
 function snap(){hist.push(JSON.stringify(doc));if(hist.length>150)hist.shift();fut=[];autosave()}
 function undo(){if(!hist.length)return;fut.push(JSON.stringify(doc));doc=JSON.parse(hist.pop());afterLoad()}
 function redo(){if(!fut.length)return;hist.push(JSON.stringify(doc));doc=JSON.parse(fut.pop());afterLoad()}
-function afterLoad(){if(sel&&!doc.elements.find(e=>e.id===sel))sel=null;$('tpl').value=doc.template||'';tpl=tpls.find(t=>t.id===doc.template)||null;draw();props();autosave()}
+function afterLoad(){if(sel&&!doc.elements.find(e=>e.id===sel))sel=null;msel=msel.filter(id=>doc.elements.some(e=>e.id===id));if(msel.length<2)msel=[];$('tpl').value=doc.template||'';tpl=tpls.find(t=>t.id===doc.template)||null;draw();props();autosave()}
 function autosave(){try{localStorage.setItem('table_doc',JSON.stringify({name:$('docname').value,doc}))}catch(e){}}
 
 // ------------------------------------------------------------ 元素
@@ -151,9 +151,41 @@ function add(type,extra={}){
   doc.elements.push(el);sel=el.id;draw();props();
   if((type==='text'||type==='latex')&&!extra._noedit)setTimeout(()=>startEdit(el),60);
 }
-function del(){if(!sel)return;snap();doc.elements=doc.elements.filter(e=>e.id!==sel);sel=null;draw();props()}
-function dup(){const e=cur();if(!e)return;snap();const n={...JSON.parse(JSON.stringify(e)),id:uid(),x:e.x+5,y:e.y+5};doc.elements.push(n);sel=n.id;draw();props()}
+function del(){const ids=selIds();if(!ids.length)return;snap();doc.elements=doc.elements.filter(e=>!ids.includes(e.id));sel=null;msel=[];draw();props()}
+function dup(){const ids=selIds();if(!ids.length)return;snap();const nids=[];
+  for(const id of ids){const e=doc.elements.find(z=>z.id===id);if(!e)continue;const n={...JSON.parse(JSON.stringify(e)),id:uid(),x:e.x+5,y:e.y+5};doc.elements.push(n);nids.push(n.id)}
+  setSel(nids)}
 const cur=()=>doc.elements.find(e=>e.id===sel);
+// ---- 多选（框选 / ⇧点击 / ⌘A）：msel 有 ≥2 个 id 时为多选，此时 sel=null
+let msel=[];
+const multi=()=>msel.map(id=>doc.elements.find(e=>e.id===id)).filter(Boolean);
+const selIds=()=>sel?[sel]:msel.slice();
+function setSel(ids){ids=[...new Set(ids)].filter(id=>doc.elements.some(e=>e.id===id));
+  if(ids.length===1){sel=ids[0];msel=[]}else{sel=null;msel=ids}draw();props()}
+function ebox(e){const r=(e.rot||0)*Math.PI/180,c=Math.cos(r),s=Math.sin(r),cx=e.x+e.w/2,cy=e.y+e.h/2;
+  const xs=[],ys=[];for(const [px,py] of [[-1,-1],[1,-1],[1,1],[-1,1]]){const lx=px*e.w/2,ly=py*e.h/2;xs.push(cx+lx*c-ly*s);ys.push(cy+lx*s+ly*c)}
+  return {x:Math.min(...xs),y:Math.min(...ys),x2:Math.max(...xs),y2:Math.max(...ys)}}
+function gbox(es){const b=es.map(ebox);const x=Math.min(...b.map(q=>q.x)),y=Math.min(...b.map(q=>q.y));
+  return {x,y,w:Math.max(...b.map(q=>q.x2))-x,h:Math.max(...b.map(q=>q.y2))-y}}
+// 以 (ax,ay) 为锚点按 k 缩放元素（位置、尺寸、字号、字间距一起变）
+function scaleEl(e,o,k,ax,ay){const cx=ax+(o.x+o.w/2-ax)*k,cy=ay+(o.y+o.h/2-ay)*k;
+  const lin=e.type==='line'||e.type==='arrow';
+  e.w=+(o.w*k).toFixed(2);e.h=+(lin?o.h:o.h*k).toFixed(2);e.x=+(cx-e.w/2).toFixed(2);e.y=+(cy-e.h/2).toFixed(2);
+  if(o.size!=null&&(e.type==='text'||e.type==='latex'))e.size=+(o.size*k).toFixed(2);
+  if(e.type==='text'&&o.char_space)e.char_space=+(o.char_space*k).toFixed(2);
+  if(e.type==='latex')e._anchorTL=false}
+function msetSize(v){if(!(v>0))return;const es=(sel?[cur()]:multi()).filter(e=>e&&(e.type==='text'||e.type==='latex'));if(!es.length)return;snap();
+  for(const e of es){const o=JSON.parse(JSON.stringify(e)),k=v/(o.size||6);
+    if(e.type==='latex'){scaleEl(e,o,k,o.x+o.w/2,o.y+o.h/2)}else e.size=v}
+  draw();props()}
+function msizeStep(d){const es=multi().filter(e=>e.type==='text'||e.type==='latex');if(!es.length)return;snap();
+  for(const e of es){const o=JSON.parse(JSON.stringify(e)),v=Math.max(1,+(o.size+d).toFixed(2));
+    if(e.type==='latex')scaleEl(e,o,v/o.size,o.x+o.w/2,o.y+o.h/2);else e.size=v}
+  draw();props()}
+function mset(k,v){const es=multi().filter(e=>e.type==='text');if(!es.length)return;snap();for(const e of es)e[k]=v;draw();props()}
+function mscale(pct){const es=multi();if(!es.length||!(pct>0))return;snap();const b=gbox(es),k=pct/100;
+  for(const e of es)scaleEl(e,JSON.parse(JSON.stringify(e)),k,b.x,b.y);draw();props()}
+function selectAll(){setSel(doc.elements.map(e=>e.id))}
 
 // ------------------------------------------------------------ 渲染（服务端手写笔画）
 function rkey(e){const k={t:e.type,s:e.size,j:e.jitter,sd:e.seed};
@@ -198,7 +230,7 @@ function draw(){
   const sw=0.9/zoom*3*0.35+0.25;
   for(const e of doc.elements){
     ensure(e);
-    const g=el('g',{class:'el'+(e.id===sel?' selected':''),'data-id':e.id,transform:`translate(${e.x} ${e.y}) rotate(${e.rot||0} ${e.w/2} ${e.h/2})`},svg);
+    const g=el('g',{class:'el'+(e.id===sel||msel.includes(e.id)?' selected':''),'data-id':e.id,transform:`translate(${e.x} ${e.y}) rotate(${e.rot||0} ${e.w/2} ${e.h/2})`},svg);
     el('rect',{class:'box',x:0,y:0,width:e.w,height:e.h,'stroke-width':0.25},g);
     el('rect',{class:'hit',x:-1,y:-1,width:e.w+2,height:e.h+2,fill:'transparent'},g);
     const ink=el('g',{class:'ink'},g);
@@ -207,7 +239,15 @@ function draw(){
     if(c&&c.meta&&c.meta.error)el('text',{x:0,y:-1,'font-size':3,fill:'#dc2626'},g).textContent=c.meta.error;
     if(e.type==='text'&&!e.text)el('text',{x:1,y:e.h/2+1,'font-size':3,fill:'#999'},g).textContent='（空文本框）';
     if(e.id===sel)selection(g,e);
+    if(msel.includes(e.id))el('rect',{x:0,y:0,width:e.w,height:e.h,fill:'none',stroke:'var(--sel)','stroke-width':0.6/zoom*3*0.35,'stroke-dasharray':'1 0.8'},g);
   }
+  if(msel.length){const b=gbox(multi()),hs=7/zoom,gg=el('g',{},svg);       // 多选整体框
+    el('rect',{class:'selrect',x:b.x,y:b.y,width:b.w,height:b.h,'stroke-width':1/zoom*1.2,'data-h':'gmove',fill:'rgba(59,130,246,.04)',style:'cursor:move'},gg);
+    const cur2={'-1,-1':'nwse','1,1':'nwse','1,-1':'nesw','-1,1':'nesw','0,-1':'ns','0,1':'ns','-1,0':'ew','1,0':'ew'};
+    for(const [hx,hy] of [[-1,-1],[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0]])
+      el('rect',{class:'h','data-h':'g:'+hx+','+hy,x:b.x+(hx+1)/2*b.w-hs/2,y:b.y+(hy+1)/2*b.h-hs/2,width:hs,height:hs,'stroke-width':1/zoom,style:`cursor:${cur2[hx+','+hy]}-resize`},gg)}
+  if(drag&&drag.mode==='marquee'&&drag.p1){const a=drag.p0,q=drag.p1;
+    el('rect',{x:Math.min(a.x,q.x),y:Math.min(a.y,q.y),width:Math.abs(q.x-a.x),height:Math.abs(q.y-a.y),fill:'rgba(59,130,246,.08)',stroke:'#3b82f6','stroke-width':0.3,'stroke-dasharray':'1.5 1'},svg)}
   if(pv){const g=el('g',{class:'pv'},svg);for(const s of pv)el('polyline',{points:s.map(p=>p.join(',')).join(' '),'stroke-width':0.4},g)}
   const [ox,oy]=origin(),r=5;
   const og=el('g',{stroke:'#dc2626','stroke-width':0.45,'data-origin':1,style:'cursor:move'},svg);
@@ -242,11 +282,22 @@ $('cv').addEventListener('pointerdown',ev=>{
   if(ev.target.closest('[data-origin]')){                 // 拖动定位点
     drag={mode:'origin',p0:mm(ev),o0:origin().slice(),moved:false};
     $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();return}
+  const p0=mm(ev);
+  if(h&&h.startsWith('g:')||h==='gmove'){                 // 多选：整体缩放 / 整体拖动
+    drag={mode:h==='gmove'?'gmove':'gresize',h:h.slice(2),p0,box0:gbox(multi()),els0:multi().map(e=>JSON.parse(JSON.stringify(e))),moved:false};
+    $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();return}
   const g=ev.target.closest('g.el');
-  if(!g){sel=null;draw();props();return}
+  if(!g){                                                 // 空白处：开始框选
+    drag={mode:'marquee',p0,p1:null,add:ev.shiftKey,base:ev.shiftKey?selIds():[],moved:false};
+    if(!ev.shiftKey){sel=null;msel=[];draw();props()}
+    $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();return}
   const e=doc.elements.find(z=>z.id===g.dataset.id);
-  if(sel!==e.id){sel=e.id;draw();props()}
-  const p=mm(ev);
+  if(ev.shiftKey||ev.metaKey){const ids=selIds();setSel(ids.includes(e.id)?ids.filter(i=>i!==e.id):[...ids,e.id]);return}
+  if(msel.includes(e.id)){                                // 在多选里拖任意一个 = 整体拖动
+    drag={mode:'gmove',p0,els0:multi().map(z=>JSON.parse(JSON.stringify(z))),moved:false};
+    $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();return}
+  if(sel!==e.id){setSel([e.id])}
+  const p=p0;
   drag={mode:h==='rot'?'rot':h?'resize':'move',h,p0:p,e0:JSON.parse(JSON.stringify(e)),moved:false};
   $('cv').setPointerCapture(ev.pointerId);ev.preventDefault();
 });
@@ -257,6 +308,23 @@ $('cv').addEventListener('pointermove',ev=>{
     const [tx,ty]=tplOrigin();if(Math.hypot(x-tx,y-ty)<2){x=tx;y=ty}        // 靠近模板默认点时吸附
     if(ev.shiftKey){x=Math.round(x);y=Math.round(y)}
     setOrigin(x,y,false);return}
+  if(drag.mode==='marquee'){drag.p1=mm(ev);const a=drag.p0,q=drag.p1;
+    if(!drag.moved){if(Math.hypot(q.x-a.x,q.y-a.y)<0.8)return;drag.moved=true}
+    const x0=Math.min(a.x,q.x),x1=Math.max(a.x,q.x),y0=Math.min(a.y,q.y),y1=Math.max(a.y,q.y);
+    const hit=doc.elements.filter(e=>{const b=ebox(e);return b.x>=x0&&b.x2<=x1&&b.y>=y0&&b.y2<=y1}).map(e=>e.id);   // 完全框住才选中（同 PPT）
+    const ids=[...new Set([...drag.base,...hit])];
+    if(ids.length===1){sel=ids[0];msel=[]}else{sel=null;msel=ids}
+    draw();return}
+  if(drag.mode==='gmove'||drag.mode==='gresize'){const p=mm(ev),dx=p.x-drag.p0.x,dy=p.y-drag.p0.y;
+    if(!drag.moved){if(Math.hypot(dx,dy)<0.3)return;drag.moved=true;snap()}
+    const byId=Object.fromEntries(drag.els0.map(o=>[o.id,o]));
+    if(drag.mode==='gmove'){for(const e of multi()){const o=byId[e.id];if(o){e.x=+(o.x+dx).toFixed(2);e.y=+(o.y+dy).toFixed(2)}}}
+    else{const [hx,hy]=drag.h.split(',').map(Number),b=drag.box0;
+      const kx=hx?(b.w+hx*dx)/b.w:null,ky=hy?(b.h+hy*dy)/b.h:null;
+      let k=hx&&hy?Math.max(kx,ky):(hx?kx:ky);k=Math.max(0.05,k);            // 等比缩放（字号一起变）
+      const ax=hx<0?b.x+b.w:hx>0?b.x:b.x+b.w/2, ay=hy<0?b.y+b.h:hy>0?b.y:b.y+b.h/2;
+      for(const e of multi()){const o=byId[e.id];if(o)scaleEl(e,o,k,ax,ay)}}
+    draw();props(true);return}
   const e=cur();if(!e)return;const p=mm(ev),o=drag.e0;
   const dx=p.x-drag.p0.x,dy=p.y-drag.p0.y;
   if(!drag.moved){if(Math.hypot(dx,dy)<0.3)return;drag.moved=true;hist.push(JSON.stringify({...doc,elements:doc.elements.map(z=>z.id===e.id?o:z)}));fut=[]}
@@ -281,7 +349,12 @@ $('cv').addEventListener('pointermove',ev=>{
   }
   draw();props(true);
 });
-$('cv').addEventListener('pointerup',ev=>{if(drag&&drag.moved)autosave();drag=null});
+$('cv').addEventListener('pointerup',ev=>{const d=drag;drag=null;if(!d)return;
+  if(d.mode==='marquee'){draw();props();return}
+  if(d.mode==='gmove'&&!d.moved&&!ev.shiftKey){                // 多选时单击（未拖动）= 只选中点到的那个
+    const g=document.elementsFromPoint(ev.clientX,ev.clientY).map(n=>n.closest&&n.closest('g.el')).find(Boolean);
+    if(g){setSel([g.dataset.id]);return}}
+  if(d.moved){autosave();if(d.mode==='gresize'||d.mode==='gmove'){draw();props()}}});
 $('cv').addEventListener('dblclick',ev=>{const g=ev.target.closest('g.el');if(!g)return;const e=doc.elements.find(z=>z.id===g.dataset.id);if(e&&(e.type==='text'||e.type==='latex'))startEdit(e)});
 
 // 双击就地编辑
@@ -305,7 +378,14 @@ document.addEventListener('keydown',ev=>{
   const m=ev.metaKey||ev.ctrlKey;
   if(m&&ev.key.toLowerCase()==='z'){ev.preventDefault();ev.shiftKey?redo():undo();return}
   if(m&&ev.key.toLowerCase()==='d'){ev.preventDefault();dup();return}
-  if(m&&ev.key.toLowerCase()==='c'){const e=cur();if(e){window._clip=JSON.stringify(e);try{navigator.clipboard.writeText(CLIPMARK+window._clip)}catch(_){}}return}
+  if(m&&ev.key.toLowerCase()==='a'){ev.preventDefault();selectAll();return}
+  if(ev.key==='Escape'){sel=null;msel=[];draw();props();return}
+  if(m&&ev.key.toLowerCase()==='c'){const es=sel?[cur()]:multi();if(es.length&&es[0]){window._clip=JSON.stringify(es.length===1?es[0]:es);try{navigator.clipboard.writeText(CLIPMARK+window._clip)}catch(_){}}return}
+  if(msel.length){
+    if(ev.key==='Delete'||ev.key==='Backspace'){ev.preventDefault();del();return}
+    const st=ev.shiftKey?5:0.5,mv={ArrowLeft:[-st,0],ArrowRight:[st,0],ArrowUp:[0,-st],ArrowDown:[0,st]}[ev.key];
+    if(mv){ev.preventDefault();snap();for(const e of multi()){e.x=+(e.x+mv[0]).toFixed(2);e.y=+(e.y+mv[1]).toFixed(2)}draw()}
+    return}
   const e=cur();if(!e)return;
   if(ev.key==='Delete'||ev.key==='Backspace'){ev.preventDefault();del();return}
   if(ev.key==='Enter'&&(e.type==='text'||e.type==='latex')){ev.preventDefault();startEdit(e);return}
@@ -321,7 +401,9 @@ document.addEventListener('paste',ev=>{
   ev.preventDefault();
   if(txt.startsWith(CLIPMARK)||(!txt&&window._clip)){
     const src=txt.startsWith(CLIPMARK)?txt.slice(CLIPMARK.length):window._clip;
-    snap();const n={...JSON.parse(src),id:uid()};n.x+=5;n.y+=5;doc.elements.push(n);sel=n.id;draw();props();return}
+    snap();const arr=[].concat(JSON.parse(src)),nids=[];
+    for(const o of arr){const n={...o,id:uid()};n.x+=5;n.y+=5;doc.elements.push(n);nids.push(n.id)}
+    setSel(nids);return}
   if(!txt.trim())return;
   const [W]=paper(),w=tpl&&tpl.line_length?tpl.line_length-2:Math.min(160,W-30);
   add('text',{text:txt.trim(),w,size:6.5,_noedit:true});
@@ -332,7 +414,21 @@ document.addEventListener('paste',ev=>{
 const TN={text:'文本框',latex:'公式',rect:'矩形',ellipse:'椭圆',line:'直线',arrow:'箭头',svg:'矢量图'};
 function props(soft){
   const e=cur(),P=$('props');
-  if(!e){P.innerHTML='<div class="hint">选中一个元素查看属性。双击文本框或公式可直接编辑内容。<br>⌘V 可直接粘贴文字 / AI 生成的 Markdown（含 $公式$）成文本框。<br>快捷键：Delete 删除 · ⌘D 复制 · ⌘Z 撤销 · 方向键微移（⇧ 大步）· 拖动上方圆点旋转（⇧ 吸附 15°）· ⇧ 拖角等比缩放</div>';return}
+  if(!e&&msel.length){const es=multi(),tx=es.filter(z=>z.type==='text'||z.type==='latex'),ts=es.filter(z=>z.type==='text');
+    const same=a=>a.length&&a.every(v=>v===a[0])?a[0]:'';
+    if(soft&&P.dataset.id==='multi'){if($('m_size')&&document.activeElement!==$('m_size'))$('m_size').value=same(tx.map(z=>z.size));return}
+    P.dataset.id='multi';
+    P.innerHTML=`<h3>已选 ${es.length} 个元素</h3>
+      ${tx.length?`<div class="row"><label>字号</label><input id="m_size" type="number" step="0.5" placeholder="不同" value="${same(tx.map(z=>z.size))}" onchange="msetSize(+this.value)"> mm
+        <button onclick="msizeStep(-0.5)" title="全部减小 0.5mm">A−</button><button onclick="msizeStep(0.5)" title="全部增大 0.5mm">A+</button></div>
+        <div class="hint">作用于选中的 ${tx.length} 个文本框/公式</div>`:''}
+      ${ts.length?`<div class="row"><label>字间距</label><input type="number" step="0.1" placeholder="不同" value="${same(ts.map(z=>z.char_space||0))}" onchange="mset('char_space',+this.value)"> mm</div>
+        <div class="row"><label>行距</label><input type="number" step="0.05" placeholder="不同" value="${same(ts.map(z=>z.lh))}" onchange="mset('lh',+this.value)"></div>`:''}
+      <div class="row"><label>整体缩放</label><input id="m_scale" type="number" value="100" step="5" style="width:70px"> %<button onclick="mscale(+$('m_scale').value)">应用</button></div>
+      <div class="row"><button onclick="dup()">复制</button><button onclick="del()">删除</button></div>
+      <div class="hint">拖动整体框的角/边 = 整体等比缩放（字号、间距一起变）；拖框内任意元素 = 整体移动。<br>空白处拖动框选 · ⇧/⌘ 点击加选或取消 · ⌘A 全选 · 方向键微移 · Esc 取消选择</div>`;
+    return}
+  if(!e){P.innerHTML='<div class="hint">选中一个元素查看属性。双击文本框或公式可直接编辑内容。<br>⌘V 可直接粘贴文字 / AI 生成的 Markdown（含 $公式$）成文本框。<br>在空白处拖动可框选多个元素，整体缩放或统一调字号（⇧/⌘ 点击加选，⌘A 全选）。<br>快捷键：Delete 删除 · ⌘D 复制 · ⌘Z 撤销 · 方向键微移（⇧ 大步）· 拖动上方圆点旋转（⇧ 吸附 15°）· ⇧ 拖角等比缩放</div>';return}
   if(soft&&P.dataset.id===e.id){for(const k of ['x','y','w','h','rot','size'])if($('p_'+k)&&document.activeElement!==$('p_'+k))$('p_'+k).value=e[k];return}
   P.dataset.id=e.id;
   const num=(k,lab,step=0.5)=>`<label>${lab}</label><input id="p_${k}" type="number" step="${step}" value="${e[k]}" onchange="setp('${k}',+this.value)">`;
@@ -439,7 +535,9 @@ async function genPreview(){
   if(!r.ok){$('gmsg').innerHTML=`<span class="err">${esc(r.error)}</span>`;return false}
   pv=r.pages[0].strokes;draw();
   $('gmsg').textContent=`已生成 ${r.pages[0].file}：${pv.length} 笔，${r.pages[0].lines} 行 G-code。红色为将要书写的路径。`;return true}
-function clearPv(){pv=null;draw()}
+function clearPv(){pv=null;document.querySelectorAll('#cv g.pv').forEach(n=>n.remove());$('gmsg').textContent='已清除预览';
+  try{draw()}catch(err){$('gmsg').innerHTML=`<span class="err">重绘出错：${esc(String(err))}</span>`}}
+window.addEventListener('error',ev=>{const m=$('gmsg');if(m)m.innerHTML=`<span class="err">页面出错：${esc(ev.message)}（请截图给开发者）</span>`});
 async function finalPreview(){if(!await genPreview())return;
   FINAL.show({paper:paper(),image:tpl?'/templates/'+tpl.image:null,strokes:pv,name:`表格成品_${$('docname').value}`});
   pv=null;draw()}

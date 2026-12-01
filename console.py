@@ -15,7 +15,8 @@ CFG_FILE = HERE / "console_config.json"
 HOST, PORT = "127.0.0.1", 8765
 BAUD = 115200
 
-DEFAULT_CFG = {"pen_down": 5.0, "pen_up": 0.0, "feed": 1500, "z_feed": 3000}
+DEFAULT_CFG = {"pen_down": 5.0, "pen_up": 0.0, "feed": 1500, "z_feed": 3000,
+               "auto_release": True}   # 没有书写任务、笔抬起时电机断电（可手推笔架）
 
 
 def load_cfg():
@@ -179,7 +180,18 @@ JOB = {"running": False, "paused": False, "i": 0, "n": 0, "file": "", "msg": "",
 PAGES = []          # 最近一次生成的 [(gcode_path, strokes)]
 
 
+# matplotlib / FreeType 不是线程安全的：多个请求同时渲染公式会让进程原生崩溃（ft2font）。
+# 所有排版/渲染一律串行。
+RENDER_LOCK = threading.RLock()
+
+
 def font():
+    global _font
+    with RENDER_LOCK:
+        return _font_load()
+
+
+def _font_load():
     global _font
     if _font is None:
         log("书写", "加载手写字体（首次约需几秒）")
@@ -328,6 +340,7 @@ def halt(go_home, why):
     except Exception as e:
         log("错误", f"{why}后抬笔/回原点失败: {e}")
     JOB.update(running=False, paused=False, stop=False, i=0, n=0, file="", msg="")
+    auto_release(why)
     r = resume_info()
     log("书写", f"{why}完成：已抬笔{'并回到原点' if go_home else ''}" + (f"；断点已保存（{r['pct']}%），可“断点续写”" if r else ""))
 
@@ -336,6 +349,12 @@ def run_job(path, start=0):
     lines = [l.split(";")[0].strip() for l in path.read_text(encoding="utf-8").splitlines()]
     lines = [l for l in lines if l]
     cum = estimate(lines)
+    if CFG.get("auto_release", True):
+        try:
+            M.send(hold_cmds(), timeout=30)        # 书写全程电机常保持（否则笔会被弹簧顶起）
+            log("电机", "书写开始：锁定电机")
+        except Exception as e:
+            log("错误", f"书写开始时锁定电机失败，取消书写: {e}"); return
     JOB.update(running=True, paused=False, stop=False, i=start, n=len(lines), file=path.name, msg="书写中",
                t0=time.time(), paused_total=0.0, pause_t=None, cum=cum, start=start)
     job_save("running")
@@ -385,6 +404,8 @@ def run_job(path, start=0):
         job_save("interrupted")
     log("书写", f"{JOB['msg']} {path.name} {JOB['i']}/{JOB['n']}，用时 {(time.time()-JOB['t0'])/60:.1f} 分")
     JOB["running"] = False
+    if JOB["msg"] == "完成":
+        auto_release("书写完成")              # 停止/终止由 halt() 负责释放
 
 
 def resume_start_line(lines, i):
@@ -411,6 +432,30 @@ def job_progress():
     return j
 
 
+# 电机保持 / 释放。GRBL 的 $1=255 让电机一直通电；$1=25 让电机在运动结束 25ms 后断电。
+# 改 $1 之后要再走一次运动才会生效，所以都带一个 0.1mm 往返（0.01mm 小于 1 步会被忽略）。
+NUDGE = ["G91", "G1 X0.1 F300", "G1 X-0.1 F300", "G90"]
+
+
+def hold_cmds():
+    return ["$1=255"] + NUDGE
+
+
+def release_cmds():
+    return ["G90", f"G1 Z{CFG['pen_up']:.3f} F{int(CFG['z_feed'])}", "$1=25"] + NUDGE
+
+
+def auto_release(why):
+    """空闲自动释放：书写结束 / 终止 / 抬笔后调用。"""
+    if not CFG.get("auto_release", True) or not M.ser or JOB["running"]:
+        return
+    try:
+        M.send(release_cmds(), timeout=60)
+        log("电机", f"{why}：自动释放电机（抬笔并断电）")
+    except Exception as e:
+        log("错误", f"自动释放电机失败: {e}")
+
+
 def handle_action(a):
     """把前端动作翻译成 G-code。"""
     act = a.get("action")
@@ -421,15 +466,17 @@ def handle_action(a):
     if act == "jog":
         dx, dy = float(a.get("dx", 0)), float(a.get("dy", 0))
         return M.send(["G91", f"G1 X{dx:.3f} Y{dy:.3f} F{f}", "G90"])
+    auto = CFG.get("auto_release", True)
+    hold = ["$1=255"] if auto else []          # 要压住笔的动作先恢复常保持，否则弹簧会把笔顶回去
     if act == "zjog":
         dz = float(a["dz"])
-        return M.send(["G91", f"G1 Z{dz:.3f} F{zf}", "G90"])
+        return M.send(hold + ["G91", f"G1 Z{dz:.3f} F{zf}", "G90"])
     if act == "zabs":
-        return M.send(["G90", f"G1 Z{float(a['z']):.3f} F{zf}"])
+        return M.send(hold + ["G90", f"G1 Z{float(a['z']):.3f} F{zf}"])
     if act == "pen_down":
-        return M.send(["G90", f"G1 Z{CFG['pen_down']:.3f} F{zf}"])
+        return M.send(hold + ["G90", f"G1 Z{CFG['pen_down']:.3f} F{zf}"])
     if act == "pen_up":
-        return M.send(["G90", f"G1 Z{CFG['pen_up']:.3f} F{zf}"])
+        return M.send(release_cmds() if auto else ["G90", f"G1 Z{CFG['pen_up']:.3f} F{zf}"])
     if act == "home":
         return M.send(["G90", f"G1 Z{CFG['pen_up']:.3f} F{zf}", f"G0 X0 Y0 F{f}"])
     if act == "set_origin":
@@ -437,18 +484,22 @@ def handle_action(a):
     if act == "test_line":
         L = float(a.get("len", 10))
         p = M.pos() or [0, 0, 0]
-        return M.send(["G90", f"G1 Z{CFG['pen_down']:.3f} F{zf}", "G4 P0.5",
-                       "G91", f"G1 X{L:.3f} F{f}", "G90", f"G1 Z{CFG['pen_up']:.3f} F{zf}"])
+        return M.send(hold + ["G90", f"G1 Z{CFG['pen_down']:.3f} F{zf}", "G4 P0.5",
+                       "G91", f"G1 X{L:.3f} F{f}", "G90", f"G1 Z{CFG['pen_up']:.3f} F{zf}"]
+                      + (release_cmds() if auto else []))
     if act == "release":
         # 先抬笔，再把空闲释放改回 25ms，走一个极小的往返让控制器进入空闲 -> 电机断电
         return M.send(["G90", f"G1 Z{CFG['pen_up']:.3f} F{zf}", "$1=25",
                        "G91", "G1 X0.1 F300", "G1 X-0.1 F300", "G90"])
     if act == "lock_origin":
         # 弹簧已把笔架顶到最高 -> 这里就是 Z0；当前 XY 设为原点；恢复常保持并走极小往返让电机通电
-        return M.send(["$1=255", "G10 L20 P1 X0 Y0 Z0",
-                       "G91", "G1 X0.1 F300", "G1 X-0.1 F300", "G90"])
+        # 开了自动释放：只设原点，电机保持断电（书写开始时再自动锁定）
+        if auto:
+            return M.send(["G10 L20 P1 X0 Y0 Z0"])
+        return M.send(["$1=255", "G10 L20 P1 X0 Y0 Z0"] + NUDGE)
     if act == "dot":
-        return M.send(["G90", f"G1 Z{CFG['pen_down']:.3f} F{zf}", "G4 P0.3", f"G1 Z{CFG['pen_up']:.3f} F{zf}"])
+        return M.send(hold + ["G90", f"G1 Z{CFG['pen_down']:.3f} F{zf}", "G4 P0.3", f"G1 Z{CFG['pen_up']:.3f} F{zf}"]
+                      + (release_cmds() if auto else []))
     if act == "raw":
         cmds = [c.strip() for c in a.get("cmd", "").splitlines() if c.strip()]
         return M.send(cmds)
@@ -544,6 +595,14 @@ class H(BaseHTTPRequestHandler):
                 log("错误", f"上传失败: {e}")
                 return self._json({"ok": False, "error": str(e)}, 400)
         a = json.loads(body or b"{}")
+        heavy = self.path in ("/api/el_render", "/api/gen_table", "/api/gen", "/api/doc_compile", "/api/doc_write") \
+            or self.path.startswith("/api/lineart")
+        if heavy:
+            with RENDER_LOCK:
+                return self._post(a)
+        return self._post(a)
+
+    def _post(self, a):
         try:
             if self.path == "/api/el_render":
                 st, meta = elements.render_local(a["el"], font())
@@ -597,13 +656,19 @@ class H(BaseHTTPRequestHandler):
                 log("模板", f"保存模板 {t['id']} {t['name']}")
                 return self._json({"ok": True, "t": t})
             if self.path == "/api/connect":
-                M.connect(a.get("port")); return self._json({"ok": True})
+                M.connect(a.get("port")); auto_release("连接"); return self._json({"ok": True})
             if self.path == "/api/disconnect":
                 M.disconnect(); return self._json({"ok": True})
             if self.path == "/api/cfg":
                 for k in ("pen_down", "pen_up", "feed", "z_feed"):
                     if k in a:
                         CFG[k] = float(a[k]) if k.startswith("pen") else int(a[k])
+                if "auto_release" in a:
+                    CFG["auto_release"] = bool(a["auto_release"])
+                    if CFG["auto_release"]:
+                        auto_release("开启自动释放")
+                    elif M.ser and not JOB["running"]:
+                        M.send(hold_cmds()); log("电机", "关闭自动释放：锁定电机")
                 save_cfg(CFG)
                 log("设置", json.dumps({k: CFG[k] for k in a if k in CFG}, ensure_ascii=False))
                 return self._json({"ok": True, "cfg": CFG})
@@ -678,5 +743,6 @@ if __name__ == "__main__":
                 log("书写", "已抬笔")
             except Exception as e:
                 log("错误", f"抬笔失败: {e}")
+    auto_release("启动")
     log("启动", f"控制台 http://{HOST}:{PORT}")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()

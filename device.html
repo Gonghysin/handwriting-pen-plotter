@@ -45,6 +45,8 @@
     </div>
     <div class="row"><label class="k">落笔 Z</label><input id="pd" type="number" step="0.1"><label class="k">抬笔 Z</label><input id="pu" type="number" step="0.1"></div>
     <div class="row"><label class="k">Z 速度</label><input id="zf" type="number" step="100"><button onclick="saveCfg()">保存</button></div>
+    <div class="row"><label><input type="checkbox" id="ar" onchange="NAV.post('/api/cfg',{auto_release:this.checked})"> 空闲自动释放电机</label>
+      <span class="hint">不书写时电机断电、笔抬起，可直接手推笔架；开始书写 / 落笔时自动锁定。</span></div>
     <h3>Z 微调（越大越低）· 小量程 / 大量程</h3>
     <div class="chips" data-group="z" data-vals="0.1,0.2,0.5,1"></div>
     <div class="chips" data-group="z" data-vals="2,5,10" style="margin-top:5px"></div>
@@ -106,7 +108,7 @@ function saveCfg(){NAV.post('/api/cfg',{pen_down:val('pd'),pen_up:val('pu'),feed
 function useZ(){const p=NAV.state&&NAV.state.pos;if(!p)return;$('pd').value=p[2];saveCfg()}
 let loaded=false;
 NAV.on(s=>{
-  if(!loaded){$('pd').value=s.cfg.pen_down;$('pu').value=s.cfg.pen_up;$('feed').value=s.cfg.feed;$('zf').value=s.cfg.z_feed;loaded=true}
+  if(!loaded){$('pd').value=s.cfg.pen_down;$('pu').value=s.cfg.pen_up;$('feed').value=s.cfg.feed;$('zf').value=s.cfg.z_feed;$('ar').checked=s.cfg.auto_release!==false;loaded=true}
   const sel=$('port'),k=s.ports.join('|');if(sel.dataset.k!==k){sel.innerHTML=s.ports.map(p=>`<option>${p}</option>`).join('')||'<option value="">无串口</option>';sel.dataset.k=k}
   const L=$('log'),bottom=L.scrollTop+L.clientHeight>=L.scrollHeight-20,t=s.logs.join('\n');
   if(L.textContent!==t){L.textContent=t;if(bottom)L.scrollTop=L.scrollHeight}
