@@ -53,6 +53,38 @@ cp xxx.penplot.json layouts/xxx.json
 .venv/bin/python penplot.py send xxx.penplot.json --page 1   # 会再次提示确认
 ```
 
+### 2.1 实时热编辑（用户正开着表格模式页面时优先用）
+
+用户在浏览器打开了 `http://127.0.0.1:8765/table` 时，你可以**直接改他眼前的画布**：改动 1 秒内出现在页面上，被改的元素会被选中高亮，页面显示"🤖 AI 更新了画布"，用户可以 ⌘Z 撤销。适合"把我选中的这段字调大""在右上角加个批注""把表格往下挪 10mm"这类对话式修改。
+
+```bash
+.venv/bin/python penplot.py live get                     # 元素清单（id/类型/位置/字号/内容），▶ 标记的是用户当前选中的元素
+.venv/bin/python penplot.py live get -o out/cur.json     # 同时导出完整 JSON
+.venv/bin/python penplot.py live preview -o out/cur.png  # 当前画布的成品预览图（改之前、改之后都可以看）
+.venv/bin/python penplot.py live patch - --note "标题放大" <<'JSON'
+[{"op": "update", "id": "e1", "set": {"size": 8}},
+ {"op": "add", "element": {"type": "text", "x": 150, "y": 12, "w": 45, "h": 8, "text": "重点！$f=L/2$", "size": 5}}]
+JSON
+.venv/bin/python penplot.py live set new.penplot.json    # 整个替换画布（大改时用）
+```
+
+操作（ops）：
+
+| op | 字段 | 说明 |
+|---|---|---|
+| `add` | `element` | 新增元素；`id` 可省略（自动生成），`rot/jitter/seed` 自动补 |
+| `update` | `id, set:{…}, unset:[…]` | 改字段，如 `{"size": 7}`、`{"text": "…"}`、`{"x": 20, "y": 30}` |
+| `move` | `id, dx, dy` | 相对移动 mm |
+| `delete` | `id` | 删除元素 |
+| `clear` | 无 | 清空所有元素 |
+| `meta` | `template / origin / style / write` | 改纸张模板、定位点、字体变形等 |
+
+- 也可以直接调接口：`GET /api/live`、`POST /api/live/edit {"ops":[…], "note":"…", "base_rev":N}`。
+- 带上 `base_rev`（`live get` 显示的 rev）可以防止覆盖用户刚做的改动；冲突时会报错，重新 `live get` 再改即可。
+- 改之前先 `live get` 看清 id；用户说"这个 / 选中的"就是 ▶ 标记的元素。改完用 `live preview` 自查效果。
+- latex 元素改 `size` 后框会自动跟随公式的自然尺寸；text 元素的 `h` 会自动跟随文字高度。
+- `note` 会显示在用户页面上，用一句话说明你改了什么。
+
 ---
 
 ## 3. 文件格式 `.penplot.json`
@@ -206,6 +238,8 @@ strokes, w, h, ascent = mathhand.latex_strokes(r"\frac{L}{2}", 5.8, F)
 | POST | `/api/doc_write` `{doc, page}` | 编译并开始书写。⚠️ 机器会动，见安全规则 |
 | POST | `/api/pause` `/api/resume` `/api/abort` `/api/stop` | 暂停 / 继续 / 终止（回原点）/ 急停 |
 | POST | `/api/resume_job` | 断点续写 |
+| GET | `/api/live` | 实时画布：`{rev, doc, sel(用户选中的 id), name, by}` |
+| POST | `/api/live/edit` `{ops \| doc, note, base_rev}` | 热编辑浏览器里的表格画布（见 2.1） |
 
 ---
 

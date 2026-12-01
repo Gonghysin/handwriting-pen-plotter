@@ -179,6 +179,87 @@ _font = None
 JOB = {"running": False, "paused": False, "i": 0, "n": 0, "file": "", "msg": "", "stop": False, "t0": 0}
 PAGES = []          # 最近一次生成的 [(gcode_path, strokes)]
 
+# ---------------------------------------------------------------- 实时画布（AI 热编辑）
+# 表格模式页面把当前画布推到这里（by=ui）；AI 读取 / 修改（by=ai）后，页面在 1 秒内拉取并显示。
+LIVE = {"rev": 0, "doc": None, "by": "", "client": "", "name": "", "sel": [], "touched": [], "t": 0, "note": ""}
+LIVE_LOCK = threading.Lock()
+ELEMENT_DEFAULTS = {"rot": 0, "jitter": 0.6}
+
+
+def live_view():
+    return {k: LIVE[k] for k in ("rev", "doc", "by", "name", "sel", "touched", "t", "note")}
+
+
+def live_apply(a):
+    """AI 修改实时画布。a = {"ops":[...]} 或 {"doc":{...}}；可带 base_rev 做冲突检测、note 说明改了什么。"""
+    import random, uuid
+    with LIVE_LOCK:
+        if LIVE["doc"] is None:
+            raise RuntimeError("表格模式页面没有打开（请先在浏览器打开 http://127.0.0.1:8765/table）")
+        if a.get("base_rev") is not None and int(a["base_rev"]) != LIVE["rev"]:
+            raise RuntimeError(f"画布已被改动（当前 rev={LIVE['rev']}，你基于 {a['base_rev']}），请重新读取后再改")
+        doc = json.loads(json.dumps(LIVE["doc"]))
+        els = doc.setdefault("elements", [])
+        touched = []
+
+        def find(i):
+            for e in els:
+                if e.get("id") == i:
+                    return e
+            raise RuntimeError(f"没有 id={i} 的元素")
+
+        if "doc" in a:
+            nd = penplot.normalize(a["doc"])
+            doc = {"format": "penplot", "version": 1, "mode": "table", "template": nd["template"],
+                   "origin": nd["origin"], "style": nd["style"], "write": nd["write"], "elements": nd["elements"]}
+            els = doc["elements"]; touched = [e.get("id") for e in els]
+        for op in a.get("ops", []):
+            k = op.get("op")
+            if k == "add":
+                e = {**ELEMENT_DEFAULTS, "seed": random.randint(1, 999999), **op["element"]}
+                e.setdefault("id", uuid.uuid4().hex[:7])
+                els.append(e); touched.append(e["id"])
+            elif k == "update":
+                e = find(op["id"]); e.update(op.get("set", {}))
+                for key in op.get("unset", []):
+                    e.pop(key, None)
+                touched.append(e["id"])
+            elif k == "move":
+                e = find(op["id"]); e["x"] = round(e["x"] + float(op.get("dx", 0)), 2); e["y"] = round(e["y"] + float(op.get("dy", 0)), 2)
+                touched.append(e["id"])
+            elif k == "delete":
+                find(op["id"]); els[:] = [e for e in els if e.get("id") != op["id"]]
+            elif k == "clear":
+                els.clear()
+            elif k == "meta":
+                for key in ("template", "origin", "style", "write"):
+                    if key in op:
+                        doc[key] = op[key]
+            else:
+                raise RuntimeError(f"未知操作 {k}（add / update / move / delete / clear / meta）")
+        for e in els:
+            for key, v in ELEMENT_DEFAULTS.items():
+                e.setdefault(key, v)
+            e.setdefault("seed", random.randint(1, 999999))
+        errs, warns = penplot.validate(penplot.normalize(doc))
+        if errs:
+            raise RuntimeError("；".join(errs))
+        LIVE.update(doc=doc, rev=LIVE["rev"] + 1, by="ai", client="", touched=[t for t in touched if any(e.get("id") == t for e in els)],
+                    t=time.time(), note=str(a.get("note", ""))[:200])
+        log("AI", f"热编辑画布 rev {LIVE['rev']}：{a.get('note') or ''} {len(a.get('ops', []))} 个操作，涉及 {len(touched)} 个元素")
+        return {"rev": LIVE["rev"], "touched": LIVE["touched"], "warnings": warns}
+
+
+def live_push(a):
+    """页面推送当前画布。若 AI 的修改页面还没拉取，拒绝（页面会先拉取 AI 版本）。"""
+    with LIVE_LOCK:
+        base = int(a.get("base_rev", 0))
+        if LIVE["by"] == "ai" and base < LIVE["rev"]:
+            return {"ok": False, "stale": True, "rev": LIVE["rev"]}
+        LIVE.update(doc=a["doc"], rev=LIVE["rev"] + 1, by="ui", client=a.get("client", ""), name=a.get("name", ""),
+                    sel=a.get("sel", []), touched=[], t=time.time(), note="")
+        return {"ok": True, "rev": LIVE["rev"]}
+
 
 # matplotlib / FreeType 不是线程安全的：多个请求同时渲染公式会让进程原生崩溃（ft2font）。
 # 所有排版/渲染一律串行。
@@ -554,13 +635,15 @@ class H(BaseHTTPRequestHandler):
             if not f.is_file():
                 return self._json({"ok": False, "error": "没有这个文档"}, 404)
             return self._json({"ok": True, "doc": json.loads(f.read_text(encoding="utf-8"))})
+        if self.path == "/api/live":
+            return self._json({"ok": True, **live_view()})
         if self.path == "/api/state":
             with log_lock:
                 logs = recent_logs[-120:]
             self._json({"connected": bool(M.ser), "port": M.port, "ports": M.ports(),
                         "status": M.status, "raw": M.raw_status, "pos": M.pos(),
                         "cfg": CFG, "logs": logs,
-                        "job": job_progress()})
+                        "job": job_progress(), "live": {"rev": LIVE["rev"], "by": LIVE["by"]}})
         else:
             self.send_error(404)
 
@@ -604,6 +687,12 @@ class H(BaseHTTPRequestHandler):
 
     def _post(self, a):
         try:
+            if self.path == "/api/live/push":
+                return self._json(live_push(a))
+            if self.path == "/api/live/edit":
+                return self._json({"ok": True, **live_apply(a)})
+            if self.path == "/api/live/sel":        # 页面选择变化（不改 rev）
+                LIVE["sel"] = a.get("sel", []); return self._json({"ok": True})
             if self.path == "/api/el_render":
                 st, meta = elements.render_local(a["el"], font())
                 return self._json({"ok": True, "strokes": [[[round(x, 2), round(y, 2)] for x, y in t] for t in st], **meta})

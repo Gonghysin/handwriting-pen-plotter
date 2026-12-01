@@ -135,7 +135,27 @@ function snap(){hist.push(JSON.stringify(doc));if(hist.length>150)hist.shift();f
 function undo(){if(!hist.length)return;fut.push(JSON.stringify(doc));doc=JSON.parse(hist.pop());afterLoad()}
 function redo(){if(!fut.length)return;hist.push(JSON.stringify(doc));doc=JSON.parse(fut.pop());afterLoad()}
 function afterLoad(){if(sel&&!doc.elements.find(e=>e.id===sel))sel=null;msel=msel.filter(id=>doc.elements.some(e=>e.id===id));if(msel.length<2)msel=[];$('tpl').value=doc.template||'';tpl=tpls.find(t=>t.id===doc.template)||null;draw();props();autosave()}
-function autosave(){try{localStorage.setItem('table_doc',JSON.stringify({name:$('docname').value,doc}))}catch(e){}}
+function autosave(){try{localStorage.setItem('table_doc',JSON.stringify({name:$('docname').value,doc}))}catch(e){}livePush()}
+
+// ------------------------------------------------------------ 实时画布：AI 热编辑
+// 画布每次改动推到服务器（/api/live/push）；AI 用 /api/live/edit 修改后，这里拉取并显示（⌘Z 可撤销 AI 的修改）
+const LIVE={client:Math.random().toString(36).slice(2,9),rev:0,last:'',timer:null,pulling:false,want:false};
+function livePush(now){clearTimeout(LIVE.timer);LIVE.timer=setTimeout(async()=>{
+  if(typeof toPenplot!=='function')return;
+  const d=toPenplot(),j=JSON.stringify(d);if(j===LIVE.last)return;
+  try{const r=await post('/api/live/push',{doc:d,client:LIVE.client,base_rev:LIVE.rev,name:$('docname').value,sel:selIds()});
+    if(r.ok){LIVE.rev=r.rev;LIVE.last=j}else if(r.stale)livePull()}catch(e){}},now?0:350)}
+async function livePull(){
+  if(drag||!$('edit').hidden){LIVE.want=true;return}          // 正在拖动/编辑：稍后再应用
+  if(LIVE.pulling)return;LIVE.pulling=true;LIVE.want=false;
+  try{const r=await (await fetch('/api/live')).json();if(!r.ok||r.by!=='ai'||r.rev<=LIVE.rev||!r.doc)return;
+    snap();doc={template:r.doc.template||'',elements:r.doc.elements||[]};if(r.doc.origin)doc.origin=r.doc.origin;
+    if(r.doc.style&&r.doc.style.deform)DF.set(r.doc.style.deform);
+    pv=null;LIVE.rev=r.rev;afterLoad();LIVE.last=JSON.stringify(toPenplot());
+    const ids=(r.touched||[]).filter(id=>doc.elements.some(e=>e.id===id));if(ids.length)setSel(ids);
+    $('gmsg').innerHTML=`<b style="color:#7c3aed">🤖 AI 更新了画布</b>${r.note?'：'+esc(r.note):''}（⌘Z 可撤销）`;
+  }catch(e){}finally{LIVE.pulling=false}}
+let _selT=null;function liveSel(){clearTimeout(_selT);_selT=setTimeout(()=>post('/api/live/sel',{sel:selIds()}).catch(()=>{}),300)}
 
 // ------------------------------------------------------------ 元素
 const DEF={
@@ -412,7 +432,7 @@ document.addEventListener('paste',ev=>{
 
 // ------------------------------------------------------------ 属性面板
 const TN={text:'文本框',latex:'公式',rect:'矩形',ellipse:'椭圆',line:'直线',arrow:'箭头',svg:'矢量图'};
-function props(soft){
+function props(soft){if(!soft)liveSel();
   const e=cur(),P=$('props');
   if(!e&&msel.length){const es=multi(),tx=es.filter(z=>z.type==='text'||z.type==='latex'),ts=es.filter(z=>z.type==='text');
     const same=a=>a.length&&a.every(v=>v===a[0])?a[0]:'';
@@ -548,7 +568,11 @@ async function startWrite(){
 }
 setInterval(async()=>{try{const s=await (await fetch('/api/state')).json(),j=s.job;
   $('bar').style.width=(j.n?100*j.i/j.n:0)+'%';
-  $('jobmsg').textContent=(s.connected?'已连接':'未连接')+(j.file?' · '+NAV.jobText(j):'');}catch(e){}},800);
+  $('jobmsg').textContent=(s.connected?'已连接':'未连接')+(j.file?' · '+NAV.jobText(j):'');
+  const L=s.live||{};
+  if(L.by==='ai'&&L.rev>LIVE.rev||LIVE.want)livePull();
+  else if(L.rev<LIVE.rev){LIVE.rev=0;LIVE.last='';livePush(true)}      // 服务重启过：重新上报画布
+}catch(e){}},800);
 
 // ------------------------------------------------------------ 缩放
 function zoomBy(k){zoom=Math.min(12,Math.max(1,zoom*k));draw()}
@@ -581,6 +605,7 @@ async function demo(){
   const q=new URLSearchParams(location.search);
   if(q.get('doc'))openDoc(q.get('doc'));
   if(q.get('handoff')){const h=PENFILE.takeHandoff();if(h)loadPenplot(h.doc,h.name)}
+  livePush(true);
   if(q.get('demo')){await demo();if(q.get('pv'))setTimeout(genPreview,2500)}
 })();
 </script>

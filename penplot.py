@@ -13,8 +13,14 @@
   penplot.py templates                               列出纸张模板及笔记格式参数
   penplot.py lineart   图片.png -o doc.penplot.json   图片 -> 描线稿，生成表格模式文件
   penplot.py send      doc.penplot.json [--page N]   交给正在运行的控制台书写（需人工已对点）
+
+实时画布（AI 热编辑浏览器里正打开的表格模式画布，改动 1 秒内显示，用户可 ⌘Z 撤销）：
+  penplot.py live get   [-o 当前.json]               查看画布：元素清单（id/类型/位置/内容）、用户当前选中的元素
+  penplot.py live patch ops.json|-  [--note 说明]    增量修改（推荐），ops 见 AGENTS.md
+  penplot.py live set   doc.penplot.json [--note]    整个替换画布
+  penplot.py live preview -o a.png                   把当前画布渲染成成品预览图
 """
-import argparse, copy, json, math, sys, urllib.request
+import argparse, copy, json, math, sys, urllib.error, urllib.request
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -245,7 +251,13 @@ def main():
     p.add_argument("--width", type=float, default=170, help="图在纸上的宽度 mm")
     p = sub.add_parser("send"); p.add_argument("doc"); p.add_argument("--page", type=int, default=1)
     p.add_argument("--server", default="http://127.0.0.1:8765"); p.add_argument("-y", "--yes", action="store_true")
+    p = sub.add_parser("live"); p.add_argument("action", choices=["get", "patch", "set", "preview"])
+    p.add_argument("file", nargs="?"); p.add_argument("-o", "--out"); p.add_argument("--note", default="")
+    p.add_argument("--server", default="http://127.0.0.1:8765")
     a = ap.parse_args()
+
+    if a.cmd == "live":
+        return live_cmd(a)
 
     if a.cmd == "templates":
         for t in templates_lib.load_all():
@@ -305,6 +317,70 @@ def main():
         r = json.loads(urllib.request.urlopen(urllib.request.Request(a.server + "/api/doc_write", data=body,
                                                                      headers={"Content-Type": "application/json"})).read())
         print(r if not r.get("ok") else f"已开始书写 {r['file']}（{r['lines']} 行）；进度见 {a.server}/api/state")
+
+
+def _http(server, path, body=None):
+    req = urllib.request.Request(server + path, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    try:
+        return json.loads(urllib.request.urlopen(req, timeout=120).read())
+    except urllib.error.HTTPError as e:            # 服务端业务错误：{"ok": false, "error": ...}
+        try:
+            return json.loads(e.read())
+        except Exception:
+            sys.exit(f"控制台返回错误 {e.code}")
+    except urllib.error.URLError as e:
+        sys.exit(f"连不上控制台 {server}（{e}）。请先启动 console.py 并在浏览器打开表格模式。")
+
+
+def _el_brief(e):
+    t = e.get("type")
+    c = {"text": lambda: e.get("text", "").replace("\n", "⏎")[:40], "latex": lambda: e.get("latex", "")[:40],
+         "svg": lambda: f"{len(e.get('paths', []))} 笔"}.get(t, lambda: "")()
+    size = f" 字号{e['size']}" if "size" in e else ""
+    rot = f" 旋转{e['rot']}°" if e.get("rot") else ""
+    return f"{e.get('id')}  {t:7s} x={e['x']:.1f} y={e['y']:.1f} w={e['w']:.1f} h={e['h']:.1f}{size}{rot}  {c}"
+
+
+def live_cmd(a):
+    if a.action in ("get", "preview"):
+        r = _http(a.server, "/api/live")
+        if not r.get("doc"):
+            sys.exit("表格模式页面没有打开（浏览器打开 http://127.0.0.1:8765/table 后再试）")
+        d = r["doc"]
+        if a.action == "preview":
+            if not a.out:
+                sys.exit("需要 -o 输出图片路径")
+            dd = normalize(d); res = compile_doc(dd, _font()); render_preview(res, 0, a.out, show_origin=True)
+            print(f"预览：{a.out}（rev {r['rev']}）"); return
+        if a.out:
+            Path(a.out).write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+        t = load_template(d.get("template"))
+        print(f"rev {r['rev']}（最后由 {'AI' if r['by'] == 'ai' else '用户'} 修改）  文档「{r.get('name', '')}」  "
+              f"模板 {d.get('template') or 'A4 白纸'} 纸 {t['paper'][0]}×{t['paper'][1]}mm  定位点 {d.get('origin') or '默认'}")
+        print(f"用户当前选中：{', '.join(r.get('sel') or []) or '无'}")
+        print(f"元素 {len(d.get('elements', []))} 个：")
+        for e in d.get("elements", []):
+            print(("▶ " if e.get("id") in (r.get("sel") or []) else "  ") + _el_brief(e))
+        if a.out:
+            print(f"完整 JSON：{a.out}")
+        return
+    if not a.file:
+        sys.exit("需要文件参数（- 表示从标准输入读取）")
+    src = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf-8")
+    body = json.loads(src)
+    if a.action == "set":
+        body = {"doc": body}
+    elif isinstance(body, list):
+        body = {"ops": body}
+    if a.note:
+        body["note"] = a.note
+    r = _http(a.server, "/api/live/edit", body)
+    if not r.get("ok"):
+        sys.exit("失败：" + r.get("error", str(r)))
+    for w in r.get("warnings", []):
+        print("警告：", w, file=sys.stderr)
+    print(f"已更新画布 rev {r['rev']}，涉及元素：{', '.join(r['touched']) or '无'}")
 
 
 if __name__ == "__main__":
