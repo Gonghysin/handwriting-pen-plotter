@@ -38,6 +38,10 @@ mkdir -p fonts && cp /path/to/你的字体.json fonts/font.json
 # 浏览器打开 http://127.0.0.1:8765
 ```
 
+**macOS 桌面应用**：`.venv/bin/python macos/make_app.py` 会在「应用程序」里生成 **镜音雕刻.app**（图标用你自己的手写字体写成），从启动台点开即可。控制台没在运行就先启动，已在运行就直接打开网页（不会打断正在进行的书写）。
+
+<img src="macos/icon_preview.png" width="96" alt="镜音雕刻图标">
+
 写字机用 USB 接到电脑即可（macOS 下为 `/dev/cu.usbserial-*`；CH340 芯片的板子在新版 macOS 免驱）。
 
 ## 使用流程
@@ -159,6 +163,7 @@ static/           公共导航、样式、字体变形面板、成品预览渲�
 templates/        纸张模板（参数 JSON；照片不随仓库发布）
 grbl_cmd.py       命令行给写字机发几条指令的小工具
 restart.sh        安全重启控制台（正在书写时拒绝重启）
+macos/make_app.py 生成 macOS 应用「镜音雕刻.app」
 examples/         排版文件示例与程序化排版脚本
 AGENTS.md         给 AI 的操作手册（CLAUDE.md 为其软链接）
 ```
