@@ -16,7 +16,8 @@ from pathlib import Path
 import numpy as np
 import cv2
 
-HERE = Path(__file__).resolve().parent
+from paths import DATA
+HERE = DATA
 TDIR = HERE / "templates"; TDIR.mkdir(exist_ok=True)
 RAW = TDIR / "raw"; RAW.mkdir(exist_ok=True)
 CARD = (85.6, 54.0)          # 社保卡 / 银行卡 ID-1 标准尺寸

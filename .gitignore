@@ -12,3 +12,5 @@ samples/
 # 模板照片（含个人笔迹/纸张实拍），只提交参数 JSON
 templates/*.jpg
 templates/raw/
+build_tmp/
+.webview/

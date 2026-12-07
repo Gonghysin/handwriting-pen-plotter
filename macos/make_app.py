@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""生成 macOS 应用「镜音雕刻.app」：双击 = 启动本地控制台（若未运行）并在浏览器打开 http://127.0.0.1:8765。
+"""生成 macOS 应用「镜音雕刻.app」：双击 = 原生窗口打开控制台（自动选空闲端口，不依赖浏览器）。
 
 用法：.venv/bin/python macos/make_app.py [安装目录，默认 /Applications] [--name 镜音雕刻]
 图标用你自己的手写字体写出应用名（没有字体时用简单图形）。
@@ -11,23 +11,15 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 LAUNCHER = r'''#!/bin/bash
-# 镜音雕刻：启动本地写字机控制台并打开网页（已在运行就直接打开，绝不重启正在书写的服务）
+# 镜音雕刻：原生窗口（不开浏览器、不占固定端口）。已在运行则不重复启动。
 ROOT="__ROOT__"
-URL="http://127.0.0.1:8765/"
 cd "$ROOT" || { osascript -e 'display alert "镜音雕刻" message "找不到项目目录：__ROOT__"'; exit 1; }
-if ! /usr/bin/curl -s --max-time 2 -o /dev/null "${URL}api/state"; then
-  mkdir -p logs
-  nohup "$ROOT/.venv/bin/python" console.py >> logs/console_stdout.log 2>&1 &
-  for i in $(seq 1 60); do
-    /usr/bin/curl -s --max-time 1 -o /dev/null "${URL}api/state" && break
-    sleep 0.25
-  done
-  if ! /usr/bin/curl -s --max-time 2 -o /dev/null "${URL}api/state"; then
-    osascript -e 'display alert "镜音雕刻" message "控制台启动失败，请查看 __ROOT__/logs/console_stdout.log"'
-    exit 1
-  fi
+mkdir -p logs
+if pgrep -f "$ROOT/.venv/bin/python app.py" >/dev/null || pgrep -f "python app.py" >/dev/null; then
+  osascript -e 'tell application "System Events" to set frontmost of first process whose unix id is (do shell script "pgrep -f \"python app.py\" | head -1") to true' 2>/dev/null
+  exit 0
 fi
-open "$URL"
+exec "$ROOT/.venv/bin/python" app.py >> logs/console_stdout.log 2>&1
 '''
 
 

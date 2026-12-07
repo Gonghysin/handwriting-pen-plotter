@@ -178,3 +178,9 @@ AGENTS.md         给 AI 的操作手册（CLAUDE.md 为其软链接）
 .venv/bin/python plotter.py send out/a.gcode           # 串口直写
 .venv/bin/python plotter.py ports
 ```
+
+
+## 独立 macOS 应用
+
+`./build_app.sh` 用 PyInstaller 打包出自包含的 `build_tmp/dist/镜音雕刻.app`（原生窗口，不开浏览器，端口自动选空闲的），拷到 /Applications 即可。
+打包后用户数据（手写字体、模板、日志、输出、版面、配置）都在 `~/Library/Application Support/镜音雕刻/`；源码方式运行（`python app.py` / `console.py`）仍用项目目录。路径见 `paths.py`。

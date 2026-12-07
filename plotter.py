@@ -15,7 +15,8 @@ G-code 格式与原写字机软件导出的一致：
 import argparse, glob, json, math, os, random, re, sys, time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+from paths import DATA
+HERE = DATA
 # 单线笔画字体：环境变量 PLOTTER_FONT 优先，否则用 fonts/font.json（格式见 docs/README）
 DEFAULT_FONT = Path(os.environ.get("PLOTTER_FONT") or (HERE / "fonts" / "font.json"))
 EM = 600.0           # 字体 JSON 的 em 框（0..600，y 向下）

@@ -9,10 +9,12 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 import serial
 
-HERE = Path(__file__).resolve().parent
-LOG_DIR = HERE / "logs"; LOG_DIR.mkdir(exist_ok=True)
-CFG_FILE = HERE / "console_config.json"
-HOST, PORT = "127.0.0.1", 8765
+from paths import RES, DATA
+HERE = RES
+LOG_DIR = DATA / "logs"; LOG_DIR.mkdir(exist_ok=True)
+CFG_FILE = DATA / "console_config.json"
+import os
+HOST, PORT = "127.0.0.1", int(os.environ.get("PLOTTER_PORT", "8765"))   # 原生 app 用空闲端口（app.py），命令行默认 8765
 BAUD = 115200
 
 DEFAULT_CFG = {"pen_down": 5.0, "pen_up": 0.0, "feed": 1500, "z_feed": 3000,
@@ -377,7 +379,7 @@ def gen_text(p):
         a.margin_top = t["origin"][1] - float(oy)
         a.width = t["line_length"] - 2 * pad
     pages = rich.layout_rich(p.get("text", ""), font(), a)
-    out = HERE / "out"; out.mkdir(exist_ok=True)
+    out = DATA / "out"; out.mkdir(exist_ok=True)
     stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
     PAGES.clear()
     for i, st in enumerate(pages, 1):
@@ -390,7 +392,7 @@ def gen_text(p):
              "lines": len(g.read_text().splitlines())} for g, st in PAGES]
 
 
-DOCS = HERE / "layouts"; DOCS.mkdir(exist_ok=True)   # 表格模式保存的版面文档
+DOCS = DATA / "layouts"; DOCS.mkdir(exist_ok=True)   # 表格模式保存的版面文档
 
 
 def gen_table(p):
@@ -408,7 +410,7 @@ def gen_table(p):
     machine = [[(x - ox, y - oy) for x, y in s] for s in paper_strokes if s]
     a = NS(feed=int(p.get("write_feed", 5000)), travel=int(p.get("travel", 8000)), pen_down=CFG["pen_down"],
            pen_up=CFG["pen_up"], z_feed=int(CFG["z_feed"]), flip_y=bool(p.get("flip_y")))
-    out = HERE / "out"; out.mkdir(exist_ok=True)
+    out = DATA / "out"; out.mkdir(exist_ok=True)
     g = out / f"table_{datetime.datetime.now():%Y%m%d_%H%M%S}.gcode"
     g.write_text(plotter.to_gcode(machine, a), encoding="utf-8")
     PAGES.clear(); PAGES.append((g, machine))
@@ -417,7 +419,7 @@ def gen_table(p):
              "lines": len(g.read_text().splitlines())}]
 
 
-JOB_FILE = HERE / "logs" / "job_state.json"      # 断点：书写进度实时落盘，服务重启也能续写
+JOB_FILE = DATA / "logs" / "job_state.json"      # 断点：书写进度实时落盘，服务重启也能续写
 RESUME_BACK = 30                                 # 已确认行再往回退的行数（GRBL 规划缓冲里可能还没执行）
 
 
@@ -432,7 +434,7 @@ def job_save(status):
 def job_load():
     try:
         d = json.loads(JOB_FILE.read_text(encoding="utf-8"))
-        return d if (HERE / "out" / d["file"]).is_file() else None
+        return d if (DATA / "out" / d["file"]).is_file() else None
     except Exception:
         return None
 
@@ -685,7 +687,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/templates":
             return self._json({"templates": templates_lib.load_all()})
         if path.startswith("/templates/") and ".." not in path:
-            f = HERE / path.lstrip("/")
+            f = DATA / path.lstrip("/")
             if not f.is_file():
                 return self.send_error(404)
             return self._file(f, "image/jpeg" if f.suffix == ".jpg" else "application/octet-stream")
@@ -734,7 +736,7 @@ class H(BaseHTTPRequestHandler):
                     raise RuntimeError("无法读取图片（HEIC 请先导出为 JPG/PNG）")
                 polys, (w, h) = lineart.extract(img, detail=q.get("detail", 0.85), dark=q.get("dark", 0.7),
                                                 edges=q.get("edges", 0.6))
-                svg = HERE / "out" / f"lineart_{datetime.datetime.now():%Y%m%d_%H%M%S}.svg"
+                svg = DATA / "out" / f"lineart_{datetime.datetime.now():%Y%m%d_%H%M%S}.svg"
                 svg.write_text(lineart.to_svg(polys, (w, h)), encoding="utf-8")
                 log("简笔画", f"提取 {w}x{h} -> {len(polys)} 笔（细节 {q.get('detail', 0.85)}），已存 {svg.name}")
                 return self._json({"ok": True, "w": w, "h": h, "svg": svg.name,
@@ -780,7 +782,7 @@ class H(BaseHTTPRequestHandler):
                 if errs:
                     raise RuntimeError("；".join(errs))
                 res = penplot.compile_doc(d, font())
-                out = HERE / "out"; out.mkdir(exist_ok=True)
+                out = DATA / "out"; out.mkdir(exist_ok=True)
                 stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
                 PAGES.clear(); pages = []
                 for i, pg in enumerate(res["pages"], 1):
@@ -866,7 +868,7 @@ class H(BaseHTTPRequestHandler):
                 r = resume_info()
                 if not r:
                     raise RuntimeError("没有可续写的断点")
-                path = HERE / "out" / r["file"]
+                path = DATA / "out" / r["file"]
                 lines = [l.split(";")[0].strip() for l in path.read_text(encoding="utf-8").splitlines()]
                 lines = [l for l in lines if l]
                 k = resume_start_line(lines, int(a.get("line") or r["i"]))
@@ -890,7 +892,7 @@ class H(BaseHTTPRequestHandler):
         self.send_error(404)
 
 
-if __name__ == "__main__":
+def startup():
     try:
         M.connect()
     except Exception as e:
@@ -908,5 +910,9 @@ if __name__ == "__main__":
             except Exception as e:
                 log("错误", f"抬笔失败: {e}")
     auto_release("启动")
+
+
+if __name__ == "__main__":
+    startup()
     log("启动", f"控制台 http://{HOST}:{PORT}")
     ThreadingHTTPServer((HOST, PORT), H).serve_forever()
